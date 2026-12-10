@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stellar Agent Guard — Interactive XDR Guardrail & x402 Playground</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #263248;
+      --text: #e6edf7;
+      --muted: #93a4bf;
+      --accent: #3b82f6;
+      --allow: #10b981;
+      --warn: #f59e0b;
+      --deny: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 20px 64px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.95rem; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: #dbe7ff; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    button {
+      background: #1d2739;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    textarea, input, select {
+      width: 100%;
+      background: #0d131e;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+    }
+    textarea { min-height: 112px; resize: vertical; }
+    .policy-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 0.85rem; }
+    .checks label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
+    .checks input[type="checkbox"] { width: auto; }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      letter-spacing: 0.04em;
+    }
+    .badge.ALLOW { background: rgba(16, 185, 129, 0.16); color: var(--allow); border: 1px solid var(--allow); }
+    .badge.WARN { background: rgba(245, 158, 11, 0.16); color: var(--warn); border: 1px solid var(--warn); }
+    .badge.DENY { background: rgba(239, 68, 68, 0.16); color: var(--deny); border: 1px solid var(--deny); }
+    pre {
+      background: #0d131e;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow: auto;
+      font-size: 0.78rem;
+      max-height: 360px;
+    }
+    .violation {
+      border-left: 3px solid var(--deny);
+      background: rgba(239, 68, 68, 0.08);
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      border-radius: 0 6px 6px 0;
+      font-size: 0.85rem;
+    }
+    .violation.MEDIUM { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.08); }
+    .ok-box {
+      border-left: 3px solid var(--allow);
+      background: rgba(16, 185, 129, 0.08);
+      padding: 10px 12px;
+      border-radius: 0 6px 6px 0;
+      font-size: 0.88rem;
+    }
+    a { color: #7cb3ff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Stellar Agent Guard</h1>
+        <div class="sub">Client-side Stellar/Soroban XDR pre-sign guardrail inspector &amp; x402 USDC challenge generator</div>
+      </div>
+      <div>
+        <a href="https://github.com/seois011011-hue/stellar-agent-guard" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Transaction XDR &amp; Policy</h2>
+        <div class="presets">
+          <button type="button" data-preset="safe-usdc">Safe x402 USDC</button>
+          <button type="button" data-preset="account-merge">AccountMerge Drain</button>
+          <button type="button" data-preset="set-options">SetOptions Takeover</button>
+          <button type="button" data-preset="unbounded-fee">No TimeBounds + High Fee</button>
+        </div>
+        <div id="presetLabel" class="sub" style="margin-bottom: 8px;"></div>
+
+        <label for="xdrInput">Stellar Envelope XDR (base64)</label>
+        <textarea id="xdrInput" spellcheck="false"></textarea>
+
+        <div class="policy-row">
+          <div>
+            <label for="networkSelect">Network</label>
+            <select id="networkSelect">
+              <option value="testnet" selected>testnet</option>
+              <option value="mainnet">mainnet</option>
+            </select>
+          </div>
+          <div>
+            <label for="maxPerTx">Max Spend / Tx (XLM or USDC)</label>
+            <input id="maxPerTx" value="50" />
+          </div>
+          <div>
+            <label for="maxFee">Max Fee (stroops)</label>
+            <input id="maxFee" value="1000000" />
+          </div>
+          <div>
+            <label for="agentBalance">Simulated Agent XLM Balance</label>
+            <input id="agentBalance" value="25" />
+          </div>
+        </div>
+
+        <div class="checks">
+          <label><input id="requireMemo" type="checkbox" checked /> Require Memo</label>
+          <label><input id="allowControl" type="checkbox" /> Allow Account Control Ops</label>
+        </div>
+
+        <button id="inspectBtn" class="primary" type="button">Run 8-Rule Guardrail Inspection</button>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;" />
+        <h2>2. x402 Payment Challenge Preview</h2>
+        <button id="x402Btn" type="button">Generate Fresh Stellar x402 Challenge (0.25 USDC)</button>
+        <pre id="x402Out" style="margin-top:10px;max-height:170px;"></pre>
+      </section>
+
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h2 style="margin:0;">Guardrail Verdict</h2>
+          <span id="verdictBadge" class="badge ALLOW">ALLOW</span>
+        </div>
+        <div id="metaLine" class="sub" style="margin-bottom:12px;"></div>
+        <div id="violationsBox"></div>
+        <h2 style="margin-top:16px;">Decoded Envelope Report</h2>
+        <pre id="reportJson"></pre>
+      </section>
+    </div>
+  </div>
+
+  <script src="./guard-bundle.js"></script>
+  <script>
+    const guard = window.StellarAgentGuard;
+    const xdrInput = document.getElementById('xdrInput');
+    const networkSelect = document.getElementById('networkSelect');
+    const maxPerTx = document.getElementById('maxPerTx');
+    const maxFee = document.getElementById('maxFee');
+    const agentBalance = document.getElementById('agentBalance');
+    const requireMemo = document.getElementById('requireMemo');
+    const allowControl = document.getElementById('allowControl');
+    const presetLabel = document.getElementById('presetLabel');
+    const verdictBadge = document.getElementById('verdictBadge');
+    const metaLine = document.getElementById('metaLine');
+    const violationsBox = document.getElementById('violationsBox');
+    const reportJson = document.getElementById('reportJson');
+    const x402Out = document.getElementById('x402Out');
+
+    function runInspect() {
+      try {
+        const report = guard.inspectFromPlayground({
+          xdr: xdrInput.value,
+          network: networkSelect.value,
+          maxPerTxDecimal: maxPerTx.value,
+          maxFeeStroops: maxFee.value,
+          requireMemo: requireMemo.checked,
+          allowAccountControlOps: allowControl.checked,
+          agentXlmBalance: agentBalance.value,
+        });
+        verdictBadge.textContent = `${report.verdict} (Risk ${report.riskScore}/100)`;
+        verdictBadge.className = `badge ${report.verdict}`;
+        metaLine.textContent = `TxHash: ${report.txHash ? report.txHash.slice(0, 16) + '...' : 'n/a'} | Fee: ${report.feeStroops} stroops | Ops: ${report.operations.length}`;
+
+        if (report.violations.length === 0) {
+          violationsBox.innerHTML = '<div class="ok-box">All 8 guardrails passed. Safe for agent co-signature.</div>';
+        } else {
+          violationsBox.innerHTML = report.violations
+            .map((v) => `<div class="violation ${v.severity}"><strong>[${v.code}]</strong> (${v.severity}) — ${v.message}</div>`)
+            .join('');
+        }
+        reportJson.textContent = JSON.stringify(report, null, 2);
+      } catch (err) {
+        verdictBadge.textContent = 'ERROR';
+        verdictBadge.className = 'badge DENY';
+        violationsBox.innerHTML = `<div class="violation HIGH">${err.message || err}</div>`;
+      }
+    }
+
+    function loadPreset(name) {
+      const scenario = guard.buildPresetScenario(name);
+      presetLabel.textContent = `Loaded preset: ${scenario.title}`;
+      xdrInput.value = scenario.xdr;
+      networkSelect.value = scenario.network;
+      runInspect();
+    }
+
+    function genX402() {
+      const s = guard.buildPresetScenario('safe-usdc');
+      const challenge = guard.createX402Challenge({
+        destination: s.demoAccounts.recipient,
+        amount: '0.25',
+        asset: 'USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        resource: '/api/v1/stellar-analytics',
+        network: 'testnet',
+      });
+      x402Out.textContent = JSON.stringify(challenge, null, 2);
+    }
+
+    document.querySelectorAll('button[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => loadPreset(btn.getAttribute('data-preset')));
+    });
+    document.getElementById('inspectBtn').addEventListener('click', runInspect);
+    document.getElementById('x402Btn').addEventListener('click', genX402);
+
+    loadPreset('safe-usdc');
+    genX402();
+  </script>
+</body>
+</html>
