@@ -1,15 +1,15 @@
 # Stellar Agent Guard
 
-Pre-sign security guardrails, minimum-reserve safety math, an **MCP Server**, and **x402 (`HTTP 402 Payment Required`) USDC verification middleware** for autonomous AI agents operating on **Stellar & Soroban**.
+Pre-sign security guardrails, minimum-reserve safety math, a **Soroban function gate**, an **MCP Server**, and **x402 (`HTTP 402 Payment Required`) USDC verification middleware** for autonomous AI agents operating on **Stellar & Soroban**.
 
 **Live Interactive Playground:** https://seois011011-hue.github.io/stellar-agent-guard/
 
 ```mermaid
 flowchart LR
   A[AI Agent / MCP Client] -->|Unsigned XDR| B[inspect_stellar_xdr]
-  B --> C{8 Deterministic Rules}
+  B --> C{9 Deterministic Rules}
   C -->|ALLOW| D[Safe Co-Sign / Submit]
-  C -->|WARN / DENY| E[Block Takeover / Drain / Reserve Breach]
+  C -->|WARN / DENY| E[Block Takeover / Soroban upgrade / Drain]
   F[Paid API / MCP Server] -->|402 + x402 Memo| A
   A -->|txHash| G[verify_x402_payment]
   G -->|Horizon Proof + Replay Guard| F
@@ -22,7 +22,7 @@ Autonomous agents holding Stellar keys or invoking Soroban contracts face distin
 3. **Unbounded `changeTrust` limits**, missing `maxTime` timebounds (infinite replay window), and un-allowlisted **Soroban contract IDs (`C...`)**.
 4. **x402 API monetization**: issuing replay-proof `x402:<nonce>` payment challenges and verifying on-chain Horizon settlements in exact `BigInt` stroops.
 
-## 8 Deterministic XDR Guardrails
+## 9 Deterministic XDR Guardrails & Role Presets
 | Rule Code | Severity | Protection |
 |---|---|---|
 | `MISSING_TIMEBOUNDS` / `EXPIRED_TIMEBOUNDS` / `EXCESSIVE_TTL` | HIGH / MEDIUM | Rejects infinite or stale XDRs; bounds signing TTL |
@@ -32,7 +32,10 @@ Autonomous agents holding Stellar keys or invoking Soroban contracts face distin
 | `ACCOUNT_TAKEOVER_OP` | HIGH | Blocks `accountMerge` and `setOptions` signer/threshold/domain mutations |
 | `UNBOUNDED_TRUSTLINE` | MEDIUM | Flags `changeTrust` exceeding configured `maxTrustlineLimitStroops` |
 | `SOROBAN_CONTRACT_NOT_ALLOWLISTED` / `SOROBAN_CONTRACT_BLOCKED` | HIGH | Extracts `C...` contract IDs from `invokeHostFunction` XDR |
+| `SOROBAN_FUNCTION_BLOCKED` | HIGH | Blocks privileged Soroban methods (`upgrade`, `set_admin`, `clawback`, `set_authorized`) |
 | `RESERVE_BREACH` / `MEMO_REQUIRED` | HIGH | Prevents XLM spend + fee from violating Stellar minimum reserve; enforces x402/routing memos |
+
+**Built-in Policy Presets (`src/presets.ts`):** `strict-treasury`, `autonomous-micropay` (requires `x402:` memo prefix), and `defi-swap-guard`.
 
 ## Quickstart
 

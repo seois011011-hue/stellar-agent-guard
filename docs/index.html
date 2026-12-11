@@ -24,10 +24,10 @@
       color: var(--text);
       line-height: 1.5;
     }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 20px 64px; }
+    .wrap { max-width: 1140px; margin: 0 auto; padding: 28px 20px 64px; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 20px; }
-    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.95rem; margin-top: 4px; }
+    h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
     .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
     @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
     .card {
@@ -37,7 +37,8 @@
       padding: 18px;
     }
     h2 { margin: 0 0 12px; font-size: 1.05rem; color: #dbe7ff; }
-    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     button {
       background: #1d2739;
       color: var(--text);
@@ -45,7 +46,7 @@
       border-radius: 8px;
       padding: 8px 12px;
       cursor: pointer;
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       font-weight: 600;
     }
     button:hover { border-color: var(--accent); }
@@ -61,7 +62,7 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.82rem;
     }
-    textarea { min-height: 112px; resize: vertical; }
+    textarea { min-height: 104px; resize: vertical; }
     .policy-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
     .checks { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 0.85rem; }
     .checks label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
@@ -84,7 +85,7 @@
       padding: 12px;
       overflow: auto;
       font-size: 0.78rem;
-      max-height: 360px;
+      max-height: 300px;
     }
     .violation {
       border-left: 3px solid var(--deny);
@@ -103,6 +104,7 @@
       font-size: 0.88rem;
     }
     a { color: #7cb3ff; }
+    hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
   </style>
 </head>
 <body>
@@ -110,7 +112,7 @@
     <header>
       <div>
         <h1>Stellar Agent Guard</h1>
-        <div class="sub">Client-side Stellar/Soroban XDR pre-sign guardrail inspector &amp; x402 USDC challenge generator</div>
+        <div class="sub">Pre-sign 9-rule Stellar &amp; Soroban XDR guardrail inspector, reserve firewall, and x402 USDC verifier</div>
       </div>
       <div>
         <a href="https://github.com/seois011011-hue/stellar-agent-guard" target="_blank" rel="noopener">GitHub Repo</a>
@@ -119,12 +121,14 @@
 
     <div class="grid">
       <section class="card">
-        <h2>1. Transaction XDR &amp; Policy</h2>
+        <h2>1. Transaction XDR &amp; Security Policy</h2>
         <div class="presets">
           <button type="button" data-preset="safe-usdc">Safe x402 USDC</button>
           <button type="button" data-preset="account-merge">AccountMerge Drain</button>
           <button type="button" data-preset="set-options">SetOptions Takeover</button>
           <button type="button" data-preset="unbounded-fee">No TimeBounds + High Fee</button>
+          <button type="button" data-preset="soroban-upgrade">Soroban upgrade()</button>
+          <button type="button" data-preset="reserve-breach">Reserve Breach</button>
         </div>
         <div id="presetLabel" class="sub" style="margin-bottom: 8px;"></div>
 
@@ -132,6 +136,15 @@
         <textarea id="xdrInput" spellcheck="false"></textarea>
 
         <div class="policy-row">
+          <div>
+            <label for="policyPreset">Policy Role Preset</label>
+            <select id="policyPreset">
+              <option value="custom" selected>Custom Policy</option>
+              <option value="strict-treasury">strict-treasury (25 cap, memo)</option>
+              <option value="autonomous-micropay">autonomous-micropay (5 cap, x402:)</option>
+              <option value="defi-swap-guard">defi-swap-guard (100 cap, 90s TTL)</option>
+            </select>
+          </div>
           <div>
             <label for="networkSelect">Network</label>
             <select id="networkSelect">
@@ -151,6 +164,10 @@
             <label for="agentBalance">Simulated Agent XLM Balance</label>
             <input id="agentBalance" value="25" />
           </div>
+          <div>
+            <label for="blockedFns">Blocked Soroban Functions</label>
+            <input id="blockedFns" value="upgrade, set_admin, clawback, set_authorized" />
+          </div>
         </div>
 
         <div class="checks">
@@ -158,9 +175,13 @@
           <label><input id="allowControl" type="checkbox" /> Allow Account Control Ops</label>
         </div>
 
-        <button id="inspectBtn" class="primary" type="button">Run 8-Rule Guardrail Inspection</button>
+        <div class="actions">
+          <button id="inspectBtn" class="primary" type="button">Run 9-Rule Guardrail Inspection</button>
+          <button id="copyMemoBtn" type="button">Copy Markdown Audit Memo</button>
+          <span id="copyStatus" class="sub"></span>
+        </div>
 
-        <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;" />
+        <hr />
         <h2>2. x402 Payment Challenge Preview</h2>
         <button id="x402Btn" type="button">Generate Fresh Stellar x402 Challenge (0.25 USDC)</button>
         <pre id="x402Out" style="margin-top:10px;max-height:170px;"></pre>
@@ -173,6 +194,15 @@
         </div>
         <div id="metaLine" class="sub" style="margin-bottom:12px;"></div>
         <div id="violationsBox"></div>
+
+        <hr />
+        <h2>Live Stellar Testnet Horizon Check</h2>
+        <div class="actions" style="margin-bottom:8px;">
+          <input id="horizonAccountInput" placeholder="Optional G... account on Stellar Testnet" style="flex:1;" />
+          <button id="horizonCheckBtn" type="button">Query Testnet Horizon</button>
+        </div>
+        <pre id="horizonOut" style="max-height:140px;">Click "Query Testnet Horizon" to fetch live ledger &amp; base-reserve stats.</pre>
+
         <h2 style="margin-top:16px;">Decoded Envelope Report</h2>
         <pre id="reportJson"></pre>
       </section>
@@ -183,10 +213,12 @@
   <script>
     const guard = window.StellarAgentGuard;
     const xdrInput = document.getElementById('xdrInput');
+    const policyPreset = document.getElementById('policyPreset');
     const networkSelect = document.getElementById('networkSelect');
     const maxPerTx = document.getElementById('maxPerTx');
     const maxFee = document.getElementById('maxFee');
     const agentBalance = document.getElementById('agentBalance');
+    const blockedFns = document.getElementById('blockedFns');
     const requireMemo = document.getElementById('requireMemo');
     const allowControl = document.getElementById('allowControl');
     const presetLabel = document.getElementById('presetLabel');
@@ -195,24 +227,50 @@
     const violationsBox = document.getElementById('violationsBox');
     const reportJson = document.getElementById('reportJson');
     const x402Out = document.getElementById('x402Out');
+    const horizonAccountInput = document.getElementById('horizonAccountInput');
+    const horizonOut = document.getElementById('horizonOut');
+    const copyStatus = document.getElementById('copyStatus');
+    let latestReport = null;
+
+    function parseList(raw) {
+      return String(raw || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    function applyPolicyPreset() {
+      const name = policyPreset.value;
+      if (name === 'custom') return;
+      const p = guard.getPolicyPreset(name);
+      if (p.maxPerTxStroops !== undefined) maxPerTx.value = guard.stroopsToDecimal(p.maxPerTxStroops);
+      if (p.maxFeeStroops !== undefined) maxFee.value = String(p.maxFeeStroops);
+      requireMemo.checked = Boolean(p.requireMemo);
+      allowControl.checked = Boolean(p.allowAccountControlOps);
+      blockedFns.value = (p.blockedSorobanFunctions || []).join(', ');
+      runInspect();
+    }
 
     function runInspect() {
       try {
         const report = guard.inspectFromPlayground({
           xdr: xdrInput.value,
           network: networkSelect.value,
+          preset: policyPreset.value === 'custom' ? undefined : policyPreset.value,
           maxPerTxDecimal: maxPerTx.value,
           maxFeeStroops: maxFee.value,
           requireMemo: requireMemo.checked,
           allowAccountControlOps: allowControl.checked,
+          blockedSorobanFunctions: parseList(blockedFns.value),
           agentXlmBalance: agentBalance.value,
         });
+        latestReport = report;
         verdictBadge.textContent = `${report.verdict} (Risk ${report.riskScore}/100)`;
         verdictBadge.className = `badge ${report.verdict}`;
         metaLine.textContent = `TxHash: ${report.txHash ? report.txHash.slice(0, 16) + '...' : 'n/a'} | Fee: ${report.feeStroops} stroops | Ops: ${report.operations.length}`;
 
         if (report.violations.length === 0) {
-          violationsBox.innerHTML = '<div class="ok-box">All 8 guardrails passed. Safe for agent co-signature.</div>';
+          violationsBox.innerHTML = '<div class="ok-box">All 9 deterministic guardrails passed. Safe for agent co-signature.</div>';
         } else {
           violationsBox.innerHTML = report.violations
             .map((v) => `<div class="violation ${v.severity}"><strong>[${v.code}]</strong> (${v.severity}) — ${v.message}</div>`)
@@ -220,6 +278,7 @@
         }
         reportJson.textContent = JSON.stringify(report, null, 2);
       } catch (err) {
+        latestReport = null;
         verdictBadge.textContent = 'ERROR';
         verdictBadge.className = 'badge DENY';
         violationsBox.innerHTML = `<div class="violation HIGH">${err.message || err}</div>`;
@@ -246,11 +305,77 @@
       x402Out.textContent = JSON.stringify(challenge, null, 2);
     }
 
+    async function checkHorizon() {
+      horizonOut.textContent = 'Querying https://horizon-testnet.stellar.org...';
+      try {
+        const feeRes = await fetch('https://horizon-testnet.stellar.org/fee_stats');
+        if (!feeRes.ok) throw new Error(`HTTP ${feeRes.status}`);
+        const feeStats = await feeRes.json();
+        const out = {
+          network: 'testnet',
+          last_ledger: feeStats.last_ledger,
+          base_fee_stroops: feeStats.last_ledger_base_fee,
+          fee_charged_p50: feeStats.fee_charged?.p50,
+        };
+        const acct = horizonAccountInput.value.trim();
+        if (acct) {
+          const acctRes = await fetch(`https://horizon-testnet.stellar.org/accounts/${encodeURIComponent(acct)}`);
+          if (!acctRes.ok) {
+            out.accountError = `Account ${acct} HTTP ${acctRes.status}`;
+          } else {
+            const data = await acctRes.json();
+            const nativeBal = (data.balances || []).find((b) => b.asset_type === 'native');
+            const snap = guard.buildAccountReserveSnapshot({
+              accountId: data.id,
+              xlmBalance: nativeBal ? nativeBal.balance : '0',
+              sellingLiabilities: nativeBal?.selling_liabilities || '0',
+              subentryCount: Number(data.subentry_count || 0),
+              numSponsoring: Number(data.num_sponsoring || 0),
+              numSponsored: Number(data.num_sponsored || 0),
+            });
+            out.accountReserve = {
+              xlmBalance: guard.stroopsToDecimal(snap.xlmBalanceStroops),
+              minReserveXlm: guard.stroopsToDecimal(snap.minReserveStroops),
+              spendableXlm: guard.stroopsToDecimal(snap.spendableXlmStroops),
+              subentryCount: snap.subentryCount,
+            };
+          }
+        }
+        horizonOut.textContent = JSON.stringify(out, null, 2);
+      } catch (err) {
+        horizonOut.textContent = `Horizon error: ${err.message || err}`;
+      }
+    }
+
+    async function copyAuditMemo() {
+      if (!latestReport) return;
+      const lines = [
+        `### Stellar Agent Guard Audit Memo`,
+        `- **Verdict:** \`${latestReport.verdict}\` (Risk Score: \`${latestReport.riskScore}/100\`)`,
+        `- **Network:** \`${latestReport.network}\` | **TxHash:** \`${latestReport.txHash}\``,
+        `- **Fee:** \`${latestReport.feeStroops}\` stroops | **Memo:** \`${latestReport.memo.type}:${latestReport.memo.value}\``,
+        `- **Operations:** ${latestReport.operations.map((o) => o.functionName ? `${o.type}(${o.functionName})` : o.type).join(', ') || 'none'}`,
+        `- **Violations (${latestReport.violations.length}):**`,
+        ...(latestReport.violations.length
+          ? latestReport.violations.map((v) => `  - [${v.severity}] \`${v.code}\`: ${v.message}`)
+          : ['  - None (all deterministic checks passed)']),
+      ];
+      try {
+        await navigator.clipboard.writeText(lines.join('\n'));
+        copyStatus.textContent = 'Copied memo!';
+      } catch {
+        copyStatus.textContent = 'Clipboard blocked by browser context';
+      }
+    }
+
     document.querySelectorAll('button[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => loadPreset(btn.getAttribute('data-preset')));
     });
+    policyPreset.addEventListener('change', applyPolicyPreset);
     document.getElementById('inspectBtn').addEventListener('click', runInspect);
     document.getElementById('x402Btn').addEventListener('click', genX402);
+    document.getElementById('horizonCheckBtn').addEventListener('click', checkHorizon);
+    document.getElementById('copyMemoBtn').addEventListener('click', copyAuditMemo);
 
     loadPreset('safe-usdc');
     genX402();

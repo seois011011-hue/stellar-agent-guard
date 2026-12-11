@@ -18,6 +18,7 @@ export type GuardRuleCode =
   | 'UNBOUNDED_TRUSTLINE'
   | 'SOROBAN_CONTRACT_NOT_ALLOWLISTED'
   | 'SOROBAN_CONTRACT_BLOCKED'
+  | 'SOROBAN_FUNCTION_BLOCKED'
   | 'RESERVE_BREACH'
   | 'MEMO_REQUIRED';
 
@@ -53,6 +54,8 @@ export interface GuardPolicy {
   allowedContracts?: string[];
   /** Explicit Soroban contract blocklist */
   blockedContracts?: string[];
+  /** Soroban contract function names blocked by policy (e.g. 'upgrade', 'set_admin') */
+  blockedSorobanFunctions?: string[];
   /** Require non-empty memo (or specific prefix) */
   requireMemo?: boolean;
   requiredMemoPrefix?: string;

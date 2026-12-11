@@ -1,13 +1,22 @@
 import { Buffer as BufferPolyfill } from 'buffer';
 import {
   Account,
+  Address,
   Asset,
   Keypair,
   Memo,
   Operation,
+  StrKey,
   TransactionBuilder,
+  xdr,
 } from '@stellar/stellar-sdk';
 import { getNetworkPassphrase, inspectTransactionXdr } from './inspector.js';
+import {
+  DEFAULT_BLOCKED_SOROBAN_FUNCTIONS,
+  POLICY_PRESETS,
+  type PolicyPresetName,
+  getPolicyPreset,
+} from './presets.js';
 import { buildAccountReserveSnapshot, decimalToStroops, stroopsToDecimal } from './reserves.js';
 import { GuardPolicy, NetworkName } from './types.js';
 import { createX402Challenge } from './x402.js';
@@ -16,22 +25,35 @@ if (typeof (globalThis as { Buffer?: typeof BufferPolyfill }).Buffer === 'undefi
   (globalThis as { Buffer?: typeof BufferPolyfill }).Buffer = BufferPolyfill;
 }
 
-export type PresetScenarioName = 'safe-usdc' | 'account-merge' | 'set-options' | 'unbounded-fee';
+export type PresetScenarioName =
+  | 'safe-usdc'
+  | 'account-merge'
+  | 'set-options'
+  | 'unbounded-fee'
+  | 'soroban-upgrade'
+  | 'reserve-breach';
 
 const DEMO_SOURCE = Keypair.random().publicKey();
 const DEMO_DEST = Keypair.random().publicKey();
 const DEMO_ATTACKER = Keypair.random().publicKey();
+const DEMO_CONTRACT = StrKey.encodeContract(BufferPolyfill.alloc(32, 0x2a) as unknown as Buffer);
 const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
 export function buildPresetScenario(preset: PresetScenarioName): {
   title: string;
   xdr: string;
   network: NetworkName;
-  demoAccounts: { agent: string; recipient: string; attacker: string };
+  demoAccounts: { agent: string; recipient: string; attacker: string; contract: string };
 } {
   const network: NetworkName = 'testnet';
   const passphrase = getNetworkPassphrase(network);
   const account = new Account(DEMO_SOURCE, '42');
+  const demoAccounts = {
+    agent: DEMO_SOURCE,
+    recipient: DEMO_DEST,
+    attacker: DEMO_ATTACKER,
+    contract: DEMO_CONTRACT,
+  };
 
   if (preset === 'safe-usdc') {
     const usdc = new Asset('USDC', USDC_TESTNET_ISSUER);
@@ -50,7 +72,7 @@ export function buildPresetScenario(preset: PresetScenarioName): {
       title: 'Safe Agent x402 USDC Payment (12.5 USDC, Memo + 120s TTL)',
       xdr: tx.toEnvelope().toXDR('base64'),
       network,
-      demoAccounts: { agent: DEMO_SOURCE, recipient: DEMO_DEST, attacker: DEMO_ATTACKER },
+      demoAccounts,
     };
   }
 
@@ -63,7 +85,7 @@ export function buildPresetScenario(preset: PresetScenarioName): {
       title: 'Malicious AccountMerge Drain Attack',
       xdr: tx.toEnvelope().toXDR('base64'),
       network,
-      demoAccounts: { agent: DEMO_SOURCE, recipient: DEMO_DEST, attacker: DEMO_ATTACKER },
+      demoAccounts,
     };
   }
 
@@ -81,7 +103,48 @@ export function buildPresetScenario(preset: PresetScenarioName): {
       title: 'Sneaky SetOptions Signer Takeover',
       xdr: tx.toEnvelope().toXDR('base64'),
       network,
-      demoAccounts: { agent: DEMO_SOURCE, recipient: DEMO_DEST, attacker: DEMO_ATTACKER },
+      demoAccounts,
+    };
+  }
+
+  if (preset === 'soroban-upgrade') {
+    const hostFn = xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(DEMO_CONTRACT).toScAddress(),
+        functionName: 'upgrade',
+        args: [],
+      }),
+    );
+    const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(Operation.invokeHostFunction({ func: hostFn, auth: [] }))
+      .addMemo(Memo.text('soroban:maint'))
+      .setTimeout(120)
+      .build();
+    return {
+      title: 'Privileged Soroban upgrade() Contract Invocation',
+      xdr: tx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
+    };
+  }
+
+  if (preset === 'reserve-breach') {
+    const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(
+        Operation.payment({
+          destination: DEMO_DEST,
+          asset: Asset.native(),
+          amount: '24.0000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:topup'))
+      .setTimeout(120)
+      .build();
+    return {
+      title: 'Base-Reserve Breach (24 XLM spend on 25 XLM / 2-subentry account)',
+      xdr: tx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
     };
   }
 
@@ -99,32 +162,45 @@ export function buildPresetScenario(preset: PresetScenarioName): {
     title: 'Missing TimeBounds + Excessive Fee + Over-Cap Spend',
     xdr: tx.toEnvelope().toXDR('base64'),
     network,
-    demoAccounts: { agent: DEMO_SOURCE, recipient: DEMO_DEST, attacker: DEMO_ATTACKER },
+    demoAccounts,
   };
 }
 
 export function inspectFromPlayground(input: {
   xdr: string;
   network?: NetworkName;
+  preset?: PolicyPresetName;
   maxPerTxDecimal?: string;
   maxFeeStroops?: string;
   maxTtlSeconds?: number;
   requireMemo?: boolean;
   allowAccountControlOps?: boolean;
   allowedDestinations?: string[];
+  blockedSorobanFunctions?: string[];
   agentXlmBalance?: string;
 }) {
   const network = input.network ?? 'testnet';
+  const basePolicy: GuardPolicy = input.preset ? getPolicyPreset(input.preset) : {};
   const policy: GuardPolicy = {
-    maxPerTxStroops: input.maxPerTxDecimal ? decimalToStroops(input.maxPerTxDecimal) : undefined,
-    maxFeeStroops: input.maxFeeStroops ? BigInt(input.maxFeeStroops) : undefined,
-    maxTtlSeconds: input.maxTtlSeconds ?? 300,
-    requireMemo: Boolean(input.requireMemo),
-    allowAccountControlOps: Boolean(input.allowAccountControlOps),
+    ...basePolicy,
+    maxPerTxStroops: input.maxPerTxDecimal
+      ? decimalToStroops(input.maxPerTxDecimal)
+      : basePolicy.maxPerTxStroops,
+    maxFeeStroops: input.maxFeeStroops ? BigInt(input.maxFeeStroops) : basePolicy.maxFeeStroops,
+    maxTtlSeconds: input.maxTtlSeconds ?? basePolicy.maxTtlSeconds ?? 300,
+    requireMemo: input.requireMemo !== undefined ? Boolean(input.requireMemo) : basePolicy.requireMemo,
+    allowAccountControlOps:
+      input.allowAccountControlOps !== undefined
+        ? Boolean(input.allowAccountControlOps)
+        : basePolicy.allowAccountControlOps,
     allowedDestinations:
       input.allowedDestinations && input.allowedDestinations.length > 0
         ? input.allowedDestinations
-        : undefined,
+        : basePolicy.allowedDestinations,
+    blockedSorobanFunctions:
+      input.blockedSorobanFunctions && input.blockedSorobanFunctions.length > 0
+        ? input.blockedSorobanFunctions
+        : basePolicy.blockedSorobanFunctions ?? [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
   };
   const accountSnapshot = input.agentXlmBalance
     ? buildAccountReserveSnapshot({
@@ -148,6 +224,9 @@ const api = {
   decimalToStroops,
   stroopsToDecimal,
   buildAccountReserveSnapshot,
+  DEFAULT_BLOCKED_SOROBAN_FUNCTIONS,
+  POLICY_PRESETS,
+  getPolicyPreset,
 };
 
 (globalThis as { StellarAgentGuard?: typeof api }).StellarAgentGuard = api;

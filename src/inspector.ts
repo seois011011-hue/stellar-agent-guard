@@ -345,6 +345,14 @@ export function inspectTransactionXdr(
       const { contractId, functionName } = parseContractInvocation(op);
       summary.contractId = contractId;
       summary.functionName = functionName;
+      if (functionName && policy.blockedSorobanFunctions?.includes(functionName)) {
+        violations.push({
+          code: 'SOROBAN_FUNCTION_BLOCKED',
+          severity: 'HIGH',
+          operationIndex: idx,
+          message: `Soroban function "${functionName}" is blocked by policy`,
+        });
+      }
       if (contractId) {
         if (policy.blockedContracts?.includes(contractId)) {
           violations.push({
