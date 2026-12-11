@@ -19,6 +19,11 @@ export type GuardRuleCode =
   | 'SOROBAN_CONTRACT_NOT_ALLOWLISTED'
   | 'SOROBAN_CONTRACT_BLOCKED'
   | 'SOROBAN_FUNCTION_BLOCKED'
+  | 'SOROBAN_SUBINVOCATION_BLOCKED'
+  | 'SOROBAN_SUBINVOCATION_NOT_ALLOWLISTED'
+  | 'SOROBAN_SIMULATION_ERROR'
+  | 'SOROBAN_RESTORE_REQUIRED'
+  | 'SOROBAN_RESOURCE_FEE_EXCEEDED'
   | 'RESERVE_BREACH'
   | 'MEMO_REQUIRED';
 
@@ -59,6 +64,39 @@ export interface GuardPolicy {
   /** Require non-empty memo (or specific prefix) */
   requireMemo?: boolean;
   requiredMemoPrefix?: string;
+  /** Maximum Soroban RPC minResourceFee in stroops allowed during simulation */
+  maxResourceFeeStroops?: bigint;
+  /** Allow contract creation inside Soroban authorization trees (default: false) */
+  allowContractCreation?: boolean;
+}
+
+export interface SorobanSubInvocation {
+  depth: number;
+  kind: 'contractFn' | 'createContract' | 'unknown';
+  contractId?: string;
+  functionName?: string;
+  argCount?: number;
+  credentialsType?: string;
+}
+
+export interface SorobanSimulationReport {
+  verdict: GuardVerdict;
+  riskScore: number;
+  rpcUrl?: string;
+  latestLedger?: number;
+  minResourceFeeStroops?: string;
+  restoreRequired: boolean;
+  simulationError?: string;
+  invocations: SorobanSubInvocation[];
+  violations: PolicyViolation[];
+}
+
+export interface CombinedSorobanPreflightReport {
+  verdict: GuardVerdict;
+  riskScore: number;
+  staticReport: InspectionReport;
+  simulation: SorobanSimulationReport;
+  violations: PolicyViolation[];
 }
 
 export interface AccountReserveSnapshot {

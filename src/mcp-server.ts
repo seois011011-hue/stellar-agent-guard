@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import * as readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { buildSafePaymentXdr, fetchAccountReserveSnapshot } from './horizon.js';
+import { FetchLike, buildSafePaymentXdr, fetchAccountReserveSnapshot } from './horizon.js';
 import { inspectTransactionXdr } from './inspector.js';
 import { decimalToStroops, stroopsToDecimal } from './reserves.js';
+import { simulateAndInspectSorobanXdr } from './soroban-rpc.js';
 import { AccountReserveSnapshot, GuardPolicy, NetworkName, X402Challenge } from './types.js';
 import { FetchTxFn, createX402Challenge, verifyX402Payment } from './x402.js';
 
@@ -17,7 +18,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'inspect_stellar_xdr',
     description:
-      'Decode a Stellar transaction envelope XDR and run 8 deterministic AI-agent guardrails (timebounds, fee ceiling, spend caps, destination allow/blocklists, takeover ops, trustline bounds, Soroban contract allowlist, reserve breach & memo policy).',
+      'Decode a Stellar transaction envelope XDR and run 10 deterministic AI-agent guardrails (timebounds, fee ceiling, spend caps, destination allow/blocklists, takeover ops, trustline bounds, Soroban contract & nested auth sub-invocation inspection, reserve breach & memo policy).',
     inputSchema: {
       type: 'object',
       required: ['xdr'],
@@ -32,7 +33,10 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         allowedDestinations: { type: 'array', items: { type: 'string' } },
         blockedDestinations: { type: 'array', items: { type: 'string' } },
         allowedContracts: { type: 'array', items: { type: 'string' } },
+        blockedContracts: { type: 'array', items: { type: 'string' } },
+        blockedSorobanFunctions: { type: 'array', items: { type: 'string' } },
         allowAccountControlOps: { type: 'boolean' },
+        allowContractCreation: { type: 'boolean' },
       },
     },
   },
@@ -100,11 +104,34 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'simulate_soroban_xdr',
+    description:
+      'Run static 10-rule inspection plus Soroban RPC simulateTransaction pre-flight check to uncover hidden nested cross-contract sub-invocations, resource fees, restore requirements, and execution failures.',
+    inputSchema: {
+      type: 'object',
+      required: ['xdr'],
+      properties: {
+        xdr: { type: 'string', description: 'Base64 Stellar/Soroban transaction envelope XDR' },
+        network: { type: 'string', enum: ['testnet', 'mainnet'], default: 'testnet' },
+        rpcUrl: { type: 'string', description: 'Optional custom Soroban JSON-RPC URL' },
+        maxResourceFeeStroops: { type: 'string', description: 'Optional max Soroban minResourceFee in stroops' },
+        maxFeeStroops: { type: 'string', description: 'Optional max outer fee in stroops' },
+        maxPerTxXlm: { type: 'string', description: 'Optional max per-tx spend cap in XLM/asset units' },
+        requireMemo: { type: 'boolean' },
+        allowedContracts: { type: 'array', items: { type: 'string' } },
+        blockedContracts: { type: 'array', items: { type: 'string' } },
+        blockedSorobanFunctions: { type: 'array', items: { type: 'string' } },
+        allowContractCreation: { type: 'boolean' },
+      },
+    },
+  },
 ];
 
 export interface McpDeps {
   fetchReserveSnapshot?: (accountId: string, network: NetworkName) => Promise<AccountReserveSnapshot>;
   fetchTx?: FetchTxFn;
+  fetchImpl?: FetchLike;
   redeemedHashes?: Set<string>;
 }
 
@@ -148,7 +175,7 @@ export async function handleMcpRequest(
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'stellar-agent-guard', version: '0.1.0' },
+        serverInfo: { name: 'stellar-agent-guard', version: '0.2.0' },
       },
     };
   }
@@ -186,9 +213,19 @@ export async function handleMcpRequest(
           allowedContracts: Array.isArray(args.allowedContracts)
             ? args.allowedContracts.map(String)
             : undefined,
+          blockedContracts: Array.isArray(args.blockedContracts)
+            ? args.blockedContracts.map(String)
+            : undefined,
+          blockedSorobanFunctions: Array.isArray(args.blockedSorobanFunctions)
+            ? args.blockedSorobanFunctions.map(String)
+            : undefined,
           allowAccountControlOps:
             typeof args.allowAccountControlOps === 'boolean'
               ? args.allowAccountControlOps
+              : undefined,
+          allowContractCreation:
+            typeof args.allowContractCreation === 'boolean'
+              ? args.allowContractCreation
               : undefined,
         };
         const accountSnapshot = args.accountId
@@ -270,6 +307,43 @@ export async function handleMcpRequest(
           jsonrpc: '2.0',
           id,
           result: { content: [{ type: 'text', text: JSON.stringify(verification, null, 2) }] },
+        };
+      }
+
+      if (toolName === 'simulate_soroban_xdr') {
+        const network = (args.network as NetworkName) ?? 'testnet';
+        const policy: GuardPolicy = {
+          maxPerTxStroops: args.maxPerTxXlm
+            ? decimalToStroops(String(args.maxPerTxXlm))
+            : undefined,
+          maxFeeStroops: args.maxFeeStroops ? BigInt(String(args.maxFeeStroops)) : undefined,
+          maxResourceFeeStroops: args.maxResourceFeeStroops
+            ? BigInt(String(args.maxResourceFeeStroops))
+            : undefined,
+          requireMemo: typeof args.requireMemo === 'boolean' ? args.requireMemo : undefined,
+          allowedContracts: Array.isArray(args.allowedContracts)
+            ? args.allowedContracts.map(String)
+            : undefined,
+          blockedContracts: Array.isArray(args.blockedContracts)
+            ? args.blockedContracts.map(String)
+            : undefined,
+          blockedSorobanFunctions: Array.isArray(args.blockedSorobanFunctions)
+            ? args.blockedSorobanFunctions.map(String)
+            : undefined,
+          allowContractCreation:
+            typeof args.allowContractCreation === 'boolean'
+              ? args.allowContractCreation
+              : undefined,
+        };
+        const report = await simulateAndInspectSorobanXdr(String(args.xdr ?? ''), policy, {
+          network,
+          rpcUrl: args.rpcUrl ? String(args.rpcUrl) : undefined,
+          fetchImpl: deps.fetchImpl,
+        });
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] },
         };
       }
 

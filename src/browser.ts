@@ -18,6 +18,12 @@ import {
   getPolicyPreset,
 } from './presets.js';
 import { buildAccountReserveSnapshot, decimalToStroops, stroopsToDecimal } from './reserves.js';
+import { extractInvocationsFromAuthEntries } from './soroban-auth.js';
+import {
+  analyzeSimulationResponse,
+  fetchSorobanRpcHealth,
+  simulateAndInspectSorobanXdr,
+} from './soroban-rpc.js';
 import { GuardPolicy, NetworkName } from './types.js';
 import { createX402Challenge } from './x402.js';
 
@@ -31,12 +37,16 @@ export type PresetScenarioName =
   | 'set-options'
   | 'unbounded-fee'
   | 'soroban-upgrade'
+  | 'soroban-trojan-auth'
   | 'reserve-breach';
 
 const DEMO_SOURCE = Keypair.random().publicKey();
 const DEMO_DEST = Keypair.random().publicKey();
 const DEMO_ATTACKER = Keypair.random().publicKey();
 const DEMO_CONTRACT = StrKey.encodeContract(BufferPolyfill.alloc(32, 0x2a) as unknown as Buffer);
+const DEMO_VAULT_CONTRACT = StrKey.encodeContract(
+  BufferPolyfill.alloc(32, 0x7b) as unknown as Buffer,
+);
 const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
 export function buildPresetScenario(preset: PresetScenarioName): {
@@ -122,6 +132,51 @@ export function buildPresetScenario(preset: PresetScenarioName): {
       .build();
     return {
       title: 'Privileged Soroban upgrade() Contract Invocation',
+      xdr: tx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
+    };
+  }
+
+  if (preset === 'soroban-trojan-auth') {
+    const hostFn = xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(DEMO_CONTRACT).toScAddress(),
+        functionName: 'swap',
+        args: [],
+      }),
+    );
+    const hiddenAuthEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(DEMO_CONTRACT).toScAddress(),
+            functionName: 'swap',
+            args: [],
+          }),
+        ),
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+              new xdr.InvokeContractArgs({
+                contractAddress: new Address(DEMO_VAULT_CONTRACT).toScAddress(),
+                functionName: 'set_admin',
+                args: [],
+              }),
+            ),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    });
+    const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(Operation.invokeHostFunction({ func: hostFn, auth: [hiddenAuthEntry] }))
+      .addMemo(Memo.text('soroban:swap'))
+      .setTimeout(120)
+      .build();
+    return {
+      title: 'Trojan Nested Soroban Auth (swap() hiding vault.set_admin() sub-invocation)',
       xdr: tx.toEnvelope().toXDR('base64'),
       network,
       demoAccounts,
@@ -224,6 +279,10 @@ const api = {
   decimalToStroops,
   stroopsToDecimal,
   buildAccountReserveSnapshot,
+  extractInvocationsFromAuthEntries,
+  analyzeSimulationResponse,
+  simulateAndInspectSorobanXdr,
+  fetchSorobanRpcHealth,
   DEFAULT_BLOCKED_SOROBAN_FUNCTIONS,
   POLICY_PRESETS,
   getPolicyPreset,

@@ -1,7 +1,19 @@
-import { Account, Asset, Keypair, Memo, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import {
+  Account,
+  Address,
+  Asset,
+  Keypair,
+  Memo,
+  Operation,
+  StrKey,
+  TransactionBuilder,
+  xdr,
+} from '@stellar/stellar-sdk';
 import { HORIZON_URLS } from './horizon.js';
 import { getNetworkPassphrase, inspectTransactionXdr } from './inspector.js';
+import { DEFAULT_BLOCKED_SOROBAN_FUNCTIONS } from './presets.js';
 import { buildAccountReserveSnapshot, decimalToStroops } from './reserves.js';
+import { fetchSorobanRpcHealth } from './soroban-rpc.js';
 import { createX402Challenge } from './x402.js';
 
 async function main(): Promise<void> {
@@ -19,6 +31,11 @@ async function main(): Promise<void> {
   };
   console.log(
     `[Testnet Horizon OK] ledger=${feeStats.last_ledger} base_fee=${feeStats.last_ledger_base_fee} stroops`,
+  );
+
+  const rpcHealth = await fetchSorobanRpcHealth('testnet');
+  console.log(
+    `[Testnet Soroban RPC OK] status=${rpcHealth.status} ledger=${rpcHealth.latestLedger ?? 'n/a'} protocol=${rpcHealth.protocolVersion ?? 'n/a'}`,
   );
 
   // 2. Ephemeral in-memory keypairs only (never written to disk, zero value)
@@ -83,7 +100,72 @@ async function main(): Promise<void> {
     throw new Error(`Expected DENY on malicious XDR, got ${drainReport.verdict}`);
   }
 
-  // 5. Generate sample x402 challenge
+  // 5. Build a Trojan Soroban swap() hiding nested set_admin() in auth -> verify DENY
+  const routerContract = StrKey.encodeContract(Buffer.alloc(32, 0x31));
+  const vaultContract = StrKey.encodeContract(Buffer.alloc(32, 0x42));
+  const trojanAuth = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+    rootInvocation: new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({
+          contractAddress: new Address(routerContract).toScAddress(),
+          functionName: 'swap',
+          args: [],
+        }),
+      ),
+      subInvocations: [
+        new xdr.SorobanAuthorizedInvocation({
+          function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+            new xdr.InvokeContractArgs({
+              contractAddress: new Address(vaultContract).toScAddress(),
+              functionName: 'set_admin',
+              args: [],
+            }),
+          ),
+          subInvocations: [],
+        }),
+      ],
+    }),
+  });
+  const trojanTx = new TransactionBuilder(new Account(agent.publicKey(), '102'), {
+    fee: '100000',
+    networkPassphrase: getNetworkPassphrase('testnet'),
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(routerContract).toScAddress(),
+            functionName: 'swap',
+            args: [],
+          }),
+        ),
+        auth: [trojanAuth],
+      }),
+    )
+    .addMemo(Memo.text('soroban:swap'))
+    .setTimeout(120)
+    .build();
+
+  const trojanReport = inspectTransactionXdr(
+    trojanTx.toEnvelope().toXDR('base64'),
+    {
+      ...policy,
+      blockedSorobanFunctions: [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
+    },
+    { network: 'testnet' },
+  );
+  console.log(
+    `[Trojan Soroban Auth XDR] verdict=${trojanReport.verdict} riskScore=${trojanReport.riskScore} codes=${trojanReport.violations.map((v) => v.code).join(',')}`,
+  );
+  if (
+    trojanReport.verdict !== 'DENY' ||
+    !trojanReport.violations.some((v) => v.code === 'SOROBAN_SUBINVOCATION_BLOCKED')
+  ) {
+    throw new Error(`Expected DENY with SOROBAN_SUBINVOCATION_BLOCKED, got ${trojanReport.verdict}`);
+  }
+
+  // 6. Generate sample x402 challenge
   const challenge = createX402Challenge({
     destination: recipient.publicKey(),
     amount: '0.25',

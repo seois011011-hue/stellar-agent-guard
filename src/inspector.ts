@@ -6,8 +6,10 @@ import {
   Operation,
   Transaction,
   TransactionBuilder,
+  xdr,
 } from '@stellar/stellar-sdk';
 import { MAX_INT64_STROOPS, decimalToStroops } from './reserves.js';
+import { evaluateSorobanAuthInvocations, extractInvocationsFromAuthEntries } from './soroban-auth.js';
 import {
   AccountReserveSnapshot,
   GuardPolicy,
@@ -129,7 +131,7 @@ export interface InspectOptions {
 }
 
 /**
- * Decodes a base64 Stellar transaction envelope XDR and runs all 8 deterministic
+ * Decodes a base64 Stellar transaction envelope XDR and runs all 10 deterministic
  * agent security guardrails against the supplied GuardPolicy.
  */
 export function inspectTransactionXdr(
@@ -381,6 +383,23 @@ export function inspectTransactionXdr(
           operationIndex: idx,
           message: 'Host function invocation is not a contract call present in allowedContracts',
         });
+      }
+
+      const rawAuth = Array.isArray(op.auth)
+        ? (op.auth as Array<string | xdr.SorobanAuthorizationEntry>)
+        : [];
+      if (rawAuth.length > 0) {
+        const authInvocations = extractInvocationsFromAuthEntries(rawAuth);
+        summary.details = {
+          ...(summary.details ?? {}),
+          authInvocations,
+        };
+        violations.push(
+          ...evaluateSorobanAuthInvocations(authInvocations, policy, {
+            operationIndex: idx,
+            includeRoot: false,
+          }),
+        );
       }
     }
 

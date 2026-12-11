@@ -1,4 +1,4 @@
-import { Keypair } from '@stellar/stellar-sdk';
+import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
 import { buildPresetScenario, inspectFromPlayground } from '../src/browser.js';
 import { describe, expect, it } from 'vitest';
 import { MCP_TOOLS, handleMcpRequest } from '../src/mcp-server.js';
@@ -8,25 +8,27 @@ const AGENT = Keypair.random().publicKey();
 const DEST = Keypair.random().publicKey();
 
 describe('MCP JSON-RPC server', () => {
-  it('handles initialize and lists all 5 tools', async () => {
+  it('handles initialize and lists all 6 tools', async () => {
     const init = (await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' })) as Record<
       string,
       any
     >;
     expect(init.result.serverInfo.name).toBe('stellar-agent-guard');
+    expect(init.result.serverInfo.version).toBe('0.2.0');
 
     const listed = (await handleMcpRequest({
       jsonrpc: '2.0',
       id: 2,
       method: 'tools/list',
     })) as Record<string, any>;
-    expect(listed.result.tools).toHaveLength(5);
+    expect(listed.result.tools).toHaveLength(6);
     expect(MCP_TOOLS.map((t) => t.name)).toEqual([
       'inspect_stellar_xdr',
       'check_account_reserves',
       'build_safe_payment_xdr',
       'create_x402_challenge',
       'verify_x402_payment',
+      'simulate_soroban_xdr',
     ]);
   });
 
@@ -174,7 +176,12 @@ describe('MCP JSON-RPC server', () => {
     });
     expect(safeRes.verdict).toBe('ALLOW');
 
-    for (const badPreset of ['account-merge', 'set-options', 'unbounded-fee'] as const) {
+    for (const badPreset of [
+      'account-merge',
+      'set-options',
+      'unbounded-fee',
+      'soroban-trojan-auth',
+    ] as const) {
       const bad = buildPresetScenario(badPreset);
       const res = inspectFromPlayground({
         xdr: bad.xdr,
@@ -186,5 +193,72 @@ describe('MCP JSON-RPC server', () => {
       });
       expect(res.verdict).toBe('DENY');
     }
+  });
+
+  it('runs simulate_soroban_xdr MCP tool and blocks nested clawback in RPC auth', async () => {
+    const safe = buildPresetScenario('safe-usdc');
+    const c1 = StrKey.encodeContract(Buffer.alloc(32, 0x11));
+    const c2 = StrKey.encodeContract(Buffer.alloc(32, 0x22));
+    const authEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(c1).toScAddress(),
+            functionName: 'swap',
+            args: [],
+          }),
+        ),
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+              new xdr.InvokeContractArgs({
+                contractAddress: new Address(c2).toScAddress(),
+                functionName: 'clawback',
+                args: [],
+              }),
+            ),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    });
+
+    const simResp = (await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: {
+          name: 'simulate_soroban_xdr',
+          arguments: {
+            xdr: safe.xdr,
+            network: 'testnet',
+            blockedSorobanFunctions: ['upgrade', 'set_admin', 'clawback'],
+          },
+        },
+      },
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              result: {
+                latestLedger: 123,
+                minResourceFee: '100000',
+                results: [{ auth: [authEntry.toXDR('base64')] }],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      },
+    )) as Record<string, any>;
+
+    const parsed = JSON.parse(simResp.result.content[0].text);
+    expect(parsed.verdict).toBe('DENY');
+    expect(
+      parsed.violations.some((v: { code: string }) => v.code === 'SOROBAN_SUBINVOCATION_BLOCKED'),
+    ).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import { fetchAccountReserveSnapshot } from './horizon.js';
 import { inspectTransactionXdr } from './inspector.js';
 import { startStdioMcpServer } from './mcp-server.js';
 import { decimalToStroops, stroopsToDecimal } from './reserves.js';
+import { simulateAndInspectSorobanXdr } from './soroban-rpc.js';
 import { GuardPolicy, NetworkName } from './types.js';
 import { createX402Challenge } from './x402.js';
 
@@ -22,6 +23,7 @@ async function main(): Promise<void> {
         '',
         'Commands:',
         '  inspect <xdr-base64> [--network testnet|mainnet] [--max-xlm 100] [--max-fee 1000000] [--require-memo]',
+        '  simulate <xdr-base64> [--network testnet|mainnet] [--rpc-url https://...] [--max-resource-fee 5000000]',
         '  reserves <G...> [--network testnet|mainnet]',
         '  x402-challenge --dest <G...> --amount <num> --resource </api/...> [--asset native|CODE:ISSUER] [--network testnet|mainnet]',
         '  mcp',
@@ -49,6 +51,26 @@ async function main(): Promise<void> {
       requireMemo: rest.includes('--require-memo'),
     };
     const report = inspectTransactionXdr(xdr, policy, { network });
+    console.log(JSON.stringify(report, null, 2));
+    if (report.verdict === 'DENY') {
+      process.exitCode = 2;
+    }
+    return;
+  }
+
+  if (cmd === 'simulate') {
+    const xdr = rest[0];
+    if (!xdr) {
+      throw new Error('Missing <xdr-base64> argument');
+    }
+    const network = (readFlag(rest, '--network') as NetworkName) ?? 'testnet';
+    const rpcUrl = readFlag(rest, '--rpc-url');
+    const maxResourceFee = readFlag(rest, '--max-resource-fee');
+    const policy: GuardPolicy = {
+      maxResourceFeeStroops: maxResourceFee ? BigInt(maxResourceFee) : undefined,
+      requireMemo: rest.includes('--require-memo'),
+    };
+    const report = await simulateAndInspectSorobanXdr(xdr, policy, { network, rpcUrl });
     console.log(JSON.stringify(report, null, 2));
     if (report.verdict === 'DENY') {
       process.exitCode = 2;

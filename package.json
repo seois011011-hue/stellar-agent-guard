@@ -1,6 +1,6 @@
 {
   "name": "stellar-agent-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pre-sign security guardrails, reserve safety analyzer, MCP server, and x402 USDC payment verifier for Stellar & Soroban AI agents",
   "type": "module",
   "license": "MIT",

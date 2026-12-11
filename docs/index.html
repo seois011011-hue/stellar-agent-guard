@@ -112,7 +112,7 @@
     <header>
       <div>
         <h1>Stellar Agent Guard</h1>
-        <div class="sub">Pre-sign 9-rule Stellar &amp; Soroban XDR guardrail inspector, reserve firewall, and x402 USDC verifier</div>
+        <div class="sub">Pre-sign 10-rule Stellar &amp; Soroban XDR guardrail inspector, nested auth/RPC firewall, and x402 USDC verifier</div>
       </div>
       <div>
         <a href="https://github.com/seois011011-hue/stellar-agent-guard" target="_blank" rel="noopener">GitHub Repo</a>
@@ -128,6 +128,7 @@
           <button type="button" data-preset="set-options">SetOptions Takeover</button>
           <button type="button" data-preset="unbounded-fee">No TimeBounds + High Fee</button>
           <button type="button" data-preset="soroban-upgrade">Soroban upgrade()</button>
+          <button type="button" data-preset="soroban-trojan-auth">Trojan Nested Soroban Auth</button>
           <button type="button" data-preset="reserve-breach">Reserve Breach</button>
         </div>
         <div id="presetLabel" class="sub" style="margin-bottom: 8px;"></div>
@@ -176,7 +177,7 @@
         </div>
 
         <div class="actions">
-          <button id="inspectBtn" class="primary" type="button">Run 9-Rule Guardrail Inspection</button>
+          <button id="inspectBtn" class="primary" type="button">Run 10-Rule Guardrail Inspection</button>
           <button id="copyMemoBtn" type="button">Copy Markdown Audit Memo</button>
           <span id="copyStatus" class="sub"></span>
         </div>
@@ -196,12 +197,13 @@
         <div id="violationsBox"></div>
 
         <hr />
-        <h2>Live Stellar Testnet Horizon Check</h2>
+        <h2>Live Stellar Testnet Horizon &amp; Soroban RPC Check</h2>
         <div class="actions" style="margin-bottom:8px;">
           <input id="horizonAccountInput" placeholder="Optional G... account on Stellar Testnet" style="flex:1;" />
           <button id="horizonCheckBtn" type="button">Query Testnet Horizon</button>
+          <button id="sorobanRpcBtn" type="button">Check Testnet Soroban RPC</button>
         </div>
-        <pre id="horizonOut" style="max-height:140px;">Click "Query Testnet Horizon" to fetch live ledger &amp; base-reserve stats.</pre>
+        <pre id="horizonOut" style="max-height:140px;">Click "Query Testnet Horizon" or "Check Testnet Soroban RPC" for live network &amp; pre-flight checks.</pre>
 
         <h2 style="margin-top:16px;">Decoded Envelope Report</h2>
         <pre id="reportJson"></pre>
@@ -270,7 +272,7 @@
         metaLine.textContent = `TxHash: ${report.txHash ? report.txHash.slice(0, 16) + '...' : 'n/a'} | Fee: ${report.feeStroops} stroops | Ops: ${report.operations.length}`;
 
         if (report.violations.length === 0) {
-          violationsBox.innerHTML = '<div class="ok-box">All 9 deterministic guardrails passed. Safe for agent co-signature.</div>';
+          violationsBox.innerHTML = '<div class="ok-box">All 10 deterministic guardrails passed. Safe for agent co-signature.</div>';
         } else {
           violationsBox.innerHTML = report.violations
             .map((v) => `<div class="violation ${v.severity}"><strong>[${v.code}]</strong> (${v.severity}) — ${v.message}</div>`)
@@ -347,6 +349,30 @@
       }
     }
 
+    async function checkSorobanRpc() {
+      const net = networkSelect.value || 'testnet';
+      horizonOut.textContent = `Querying Soroban RPC (${net}) getHealth + simulateTransaction...`;
+      try {
+        const health = await guard.fetchSorobanRpcHealth(net);
+        const out = { rpcHealth: health };
+        if (xdrInput.value.trim()) {
+          const preflight = await guard.simulateAndInspectSorobanXdr(
+            xdrInput.value,
+            {
+              requireMemo: requireMemo.checked,
+              blockedSorobanFunctions: parseList(blockedFns.value),
+              maxFeeStroops: BigInt(maxFee.value || '1000000'),
+            },
+            { network: net },
+          );
+          out.simulation = preflight.simulation;
+        }
+        horizonOut.textContent = JSON.stringify(out, null, 2);
+      } catch (err) {
+        horizonOut.textContent = `Soroban RPC error: ${err.message || err}`;
+      }
+    }
+
     async function copyAuditMemo() {
       if (!latestReport) return;
       const lines = [
@@ -375,6 +401,7 @@
     document.getElementById('inspectBtn').addEventListener('click', runInspect);
     document.getElementById('x402Btn').addEventListener('click', genX402);
     document.getElementById('horizonCheckBtn').addEventListener('click', checkHorizon);
+    document.getElementById('sorobanRpcBtn').addEventListener('click', checkSorobanRpc);
     document.getElementById('copyMemoBtn').addEventListener('click', copyAuditMemo);
 
     loadPreset('safe-usdc');
