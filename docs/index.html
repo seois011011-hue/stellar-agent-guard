@@ -253,6 +253,15 @@
       runInspect();
     }
 
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function runInspect() {
       try {
         const report = guard.inspectFromPlayground({
@@ -268,14 +277,14 @@
         });
         latestReport = report;
         verdictBadge.textContent = `${report.verdict} (Risk ${report.riskScore}/100)`;
-        verdictBadge.className = `badge ${report.verdict}`;
+        verdictBadge.className = `badge ${escapeHtml(report.verdict)}`;
         metaLine.textContent = `TxHash: ${report.txHash ? report.txHash.slice(0, 16) + '...' : 'n/a'} | Fee: ${report.feeStroops} stroops | Ops: ${report.operations.length}`;
 
         if (report.violations.length === 0) {
           violationsBox.innerHTML = '<div class="ok-box">All 10 deterministic guardrails passed. Safe for agent co-signature.</div>';
         } else {
           violationsBox.innerHTML = report.violations
-            .map((v) => `<div class="violation ${v.severity}"><strong>[${v.code}]</strong> (${v.severity}) — ${v.message}</div>`)
+            .map((v) => `<div class="violation ${escapeHtml(v.severity)}"><strong>[${escapeHtml(v.code)}]</strong> (${escapeHtml(v.severity)}) — ${escapeHtml(v.message)}</div>`)
             .join('');
         }
         reportJson.textContent = JSON.stringify(report, null, 2);
@@ -283,7 +292,7 @@
         latestReport = null;
         verdictBadge.textContent = 'ERROR';
         verdictBadge.className = 'badge DENY';
-        violationsBox.innerHTML = `<div class="violation HIGH">${err.message || err}</div>`;
+        violationsBox.innerHTML = `<div class="violation HIGH">${escapeHtml(err && err.message ? err.message : err)}</div>`;
       }
     }
 
