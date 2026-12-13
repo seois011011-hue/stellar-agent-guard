@@ -25,7 +25,7 @@ Autonomous agents holding Stellar keys or invoking Soroban contracts face distin
 4. **Soroban resource-fee & state-archive traps**: excessive `minResourceFee` or missing `restorePreamble` handling stalling autonomous execution.
 5. **x402 API monetization**: issuing replay-proof `x402:<nonce>` payment challenges and verifying on-chain Horizon settlements in exact `BigInt` stroops.
 
-## 10 Deterministic XDR & Soroban Guardrails (`v0.2.0`)
+## 10 Deterministic XDR & Soroban Guardrails (`v0.3.0`)
 | Rule Code | Severity | Protection |
 |---|---|---|
 | `MISSING_TIMEBOUNDS` / `EXPIRED_TIMEBOUNDS` / `EXCESSIVE_TTL` | HIGH / MEDIUM | Rejects infinite or stale XDRs; bounds signing TTL |
@@ -43,15 +43,43 @@ Autonomous agents holding Stellar keys or invoking Soroban contracts face distin
 
 **Built-in Policy Presets (`src/presets.ts`):** `strict-treasury`, `autonomous-micropay` (requires `x402:` memo prefix), and `defi-swap-guard`.
 
-## Quickstart
+## How to run
+
+No API keys, database, or funded wallet secrets are required. Offline tests run purely deterministically, and the live Testnet E2E demo funds ephemeral in-memory keys via Stellar Testnet Friendbot.
 
 ```bash
 npm install
 npm run typecheck
-npm test
+npm test        # 37/37 unit & MCP server tests
 npm run build
-npm run smoke:testnet
 ```
+
+Run the **one-command live Stellar Testnet E2E demo** (real Friendbot funding, Horizon reserves, signed `x402` XDR broadcast, Horizon `txHash` verification + replay rejection, Soroban RPC health, and `DENY` gates):
+```bash
+npm run demo:testnet
+```
+
+Run the deterministic smoke suite or start the stdio MCP server:
+```bash
+npm run smoke:testnet
+npx stellar-agent-guard mcp
+```
+
+## Live Stellar Testnet Verification
+
+Executed end-to-end against public Stellar Testnet Horizon & Soroban RPC (`npm run demo:testnet`):
+- **Soroban Testnet RPC:** `healthy`, ledger `6234762`, protocol `30`
+- **Confirmed Live Testnet Payment TX (`1.5 XLM` with `x402:8c02de5bc1f70957`):**
+  - **TX Hash:** `1eac98d80b6badf743fd6f522b75937f8f229a77a63f00822e75845626d2a311` (`ledger=6234764`)
+  - **Explorer:** https://stellar.expert/explorer/testnet/tx/1eac98d80b6badf743fd6f522b75937f8f229a77a63f00822e75845626d2a311
+  - **Pre-sign Guard Verdict:** `ALLOW` (`riskScore=0`, live Horizon reserves `10000 XLM` total / `1 XLM` minReserve / `9999 XLM` spendable)
+  - **Live Horizon `x402` Settlement Check:** `ok: true`, immediate second-pass replay rejected with `REPLAY_DETECTED`
+  - **Attack Gate Checks:** `AccountMerge` drain (`DENY`) and Trojan nested Soroban `swap() -> set_admin()` `op.auth` sub-invocation (`DENY`, `SOROBAN_SUBINVOCATION_BLOCKED`)
+
+## Honest Scope & Limitations
+
+- **What is live on-chain:** Testnet Friendbot funding, Horizon account reserve lookup, `demo:testnet` signed transaction broadcast, Horizon `x402` settlement + replay verification, and Soroban RPC `getHealth` / `simulateTransaction` pre-flight parsing (`src/soroban-rpc.ts`).
+- **What is non-custodial / static:** `stellar-agent-guard` deliberately does NOT hold or manage production private keys in the MCP server or library API; callers inspect unsigned XDRs first and sign in their own signer/wallet boundary. The replay store (`Set<string>`) in `verifyX402Payment` is in-memory by default (inject persistent Redis/DB checks in production).
 
 ### CLI Usage
 ```bash

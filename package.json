@@ -1,6 +1,6 @@
 {
   "name": "stellar-agent-guard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pre-sign security guardrails, reserve safety analyzer, MCP server, and x402 USDC payment verifier for Stellar & Soroban AI agents",
   "type": "module",
   "license": "MIT",
@@ -17,7 +17,8 @@
     "test": "vitest run",
     "cli": "node dist/cli.js",
     "mcp": "node dist/mcp-server.js",
-    "smoke:testnet": "node dist/testnet-smoke.js"
+    "smoke:testnet": "node dist/testnet-smoke.js",
+    "demo:testnet": "node dist/testnet-live-e2e.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^14.6.1",
