@@ -55,14 +55,20 @@ describe('Soroban function blocklist & named policy presets', () => {
     expect(report.violations).toEqual([]);
   });
 
-  it('provides strict-treasury, autonomous-micropay, and defi-swap-guard presets as isolated clones', () => {
+  it('provides strict-treasury, autonomous-micropay, defi-swap-guard, and x402-stablecoin-agent presets as isolated clones', () => {
     const strict = getPolicyPreset('strict-treasury');
     const micropay = getPolicyPreset('autonomous-micropay');
     const swap = getPolicyPreset('defi-swap-guard');
+    const x402Stable = getPolicyPreset('x402-stablecoin-agent');
 
     expect(strict.requireMemo).toBe(true);
+    expect(strict.enforceCanonicalStablecoins).toBe(true);
     expect(micropay.requiredMemoPrefix).toBe('x402:');
     expect(swap.maxTtlSeconds).toBe(90);
+    expect(x402Stable.enforceCanonicalStablecoins).toBe(true);
+    expect(x402Stable.allowFeeBump).toBe(true);
+    expect(x402Stable.requiredMemoPrefix).toBe('x402:');
+    expect(x402Stable.maxSorobanApprovalStroops).toBe(500_000_000n);
 
     strict.blockedSorobanFunctions?.push('custom_fn');
     expect(POLICY_PRESETS['strict-treasury'].blockedSorobanFunctions).not.toContain('custom_fn');

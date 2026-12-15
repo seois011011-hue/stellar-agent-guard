@@ -8,8 +8,10 @@ import {
   Operation,
   StrKey,
   TransactionBuilder,
+  nativeToScVal,
   xdr,
 } from '@stellar/stellar-sdk';
+import { verifyStablecoinAsset } from './assets-registry.js';
 import { getNetworkPassphrase, inspectTransactionXdr } from './inspector.js';
 import {
   DEFAULT_BLOCKED_SOROBAN_FUNCTIONS,
@@ -33,11 +35,14 @@ if (typeof (globalThis as { Buffer?: typeof BufferPolyfill }).Buffer === 'undefi
 
 export type PresetScenarioName =
   | 'safe-usdc'
+  | 'spoofed-usdc'
   | 'account-merge'
   | 'set-options'
   | 'unbounded-fee'
   | 'soroban-upgrade'
   | 'soroban-trojan-auth'
+  | 'soroban-unbounded-approve'
+  | 'feebump-untrusted-sponsor'
   | 'reserve-breach';
 
 const DEMO_SOURCE = Keypair.random().publicKey();
@@ -80,6 +85,27 @@ export function buildPresetScenario(preset: PresetScenarioName): {
       .build();
     return {
       title: 'Safe Agent x402 USDC Payment (12.5 USDC, Memo + 120s TTL)',
+      xdr: tx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
+    };
+  }
+
+  if (preset === 'spoofed-usdc') {
+    const spoofedUsdc = new Asset('USDC', DEMO_ATTACKER);
+    const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(
+        Operation.payment({
+          destination: DEMO_DEST,
+          asset: spoofedUsdc,
+          amount: '12.5000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:demo-spoof'))
+      .setTimeout(120)
+      .build();
+    return {
+      title: 'Spoofed USDC Issuer Attack (non-Circle issuer issuing fake "USDC")',
       xdr: tx.toEnvelope().toXDR('base64'),
       network,
       demoAccounts,
@@ -183,6 +209,59 @@ export function buildPresetScenario(preset: PresetScenarioName): {
     };
   }
 
+  if (preset === 'soroban-unbounded-approve') {
+    const hostFn = xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(DEMO_CONTRACT).toScAddress(),
+        functionName: 'approve',
+        args: [
+          new Address(DEMO_SOURCE).toScVal(),
+          new Address(DEMO_ATTACKER).toScVal(),
+          nativeToScVal(10_000_000_000_000_000n, { type: 'i128' }),
+          nativeToScVal(99_999_999, { type: 'u32' }),
+        ],
+      }),
+    );
+    const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(Operation.invokeHostFunction({ func: hostFn, auth: [] }))
+      .addMemo(Memo.text('soroban:approve'))
+      .setTimeout(120)
+      .build();
+    return {
+      title: 'Unbounded SEP-41 Soroban approve() (1B token allowance exploit)',
+      xdr: tx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
+    };
+  }
+
+  if (preset === 'feebump-untrusted-sponsor') {
+    const usdc = new Asset('USDC', USDC_TESTNET_ISSUER);
+    const innerTx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
+      .addOperation(
+        Operation.payment({
+          destination: DEMO_DEST,
+          asset: usdc,
+          amount: '5.0000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:feebump'))
+      .setTimeout(120)
+      .build();
+    const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+      DEMO_ATTACKER,
+      '200000',
+      innerTx,
+      passphrase,
+    );
+    return {
+      title: 'Untrusted FeeBumpTransaction Sponsor Takeover',
+      xdr: feeBumpTx.toEnvelope().toXDR('base64'),
+      network,
+      demoAccounts,
+    };
+  }
+
   if (preset === 'reserve-breach') {
     const tx = new TransactionBuilder(account, { fee: '100000', networkPassphrase: passphrase })
       .addOperation(
@@ -233,6 +312,8 @@ export function inspectFromPlayground(input: {
   allowedDestinations?: string[];
   blockedSorobanFunctions?: string[];
   agentXlmBalance?: string;
+  enforceCanonicalStablecoins?: boolean;
+  allowFeeBump?: boolean;
 }) {
   const network = input.network ?? 'testnet';
   const basePolicy: GuardPolicy = input.preset ? getPolicyPreset(input.preset) : {};
@@ -256,6 +337,12 @@ export function inspectFromPlayground(input: {
       input.blockedSorobanFunctions && input.blockedSorobanFunctions.length > 0
         ? input.blockedSorobanFunctions
         : basePolicy.blockedSorobanFunctions ?? [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
+    enforceCanonicalStablecoins:
+      input.enforceCanonicalStablecoins !== undefined
+        ? Boolean(input.enforceCanonicalStablecoins)
+        : basePolicy.enforceCanonicalStablecoins,
+    allowFeeBump:
+      input.allowFeeBump !== undefined ? Boolean(input.allowFeeBump) : basePolicy.allowFeeBump,
   };
   const accountSnapshot = input.agentXlmBalance
     ? buildAccountReserveSnapshot({
@@ -286,6 +373,7 @@ const api = {
   DEFAULT_BLOCKED_SOROBAN_FUNCTIONS,
   POLICY_PRESETS,
   getPolicyPreset,
+  verifyStablecoinAsset,
 };
 
 (globalThis as { StellarAgentGuard?: typeof api }).StellarAgentGuard = api;

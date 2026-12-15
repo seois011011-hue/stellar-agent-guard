@@ -24,6 +24,10 @@ export type GuardRuleCode =
   | 'SOROBAN_SIMULATION_ERROR'
   | 'SOROBAN_RESTORE_REQUIRED'
   | 'SOROBAN_RESOURCE_FEE_EXCEEDED'
+  | 'UNVERIFIED_STABLECOIN_ISSUER'
+  | 'SOROBAN_UNBOUNDED_APPROVAL'
+  | 'SOROBAN_AUTH_EXPIRATION_EXCESSIVE'
+  | 'FEE_BUMP_NOT_ALLOWED'
   | 'RESERVE_BREACH'
   | 'MEMO_REQUIRED';
 
@@ -68,6 +72,18 @@ export interface GuardPolicy {
   maxResourceFeeStroops?: bigint;
   /** Allow contract creation inside Soroban authorization trees (default: false) */
   allowContractCreation?: boolean;
+  /** Enforce pinned canonical issuers for protected stablecoin asset codes (USDC, EURC, PYUSD, USDT0, etc.) */
+  enforceCanonicalStablecoins?: boolean;
+  /** Optional custom trusted issuers per asset code (e.g. { USDC: ['G...'] }) */
+  customTrustedIssuers?: Record<string, string[]>;
+  /** Maximum SEP-41 Soroban approve() amount in 7-decimal stroops */
+  maxSorobanApprovalStroops?: bigint;
+  /** Maximum ledger horizon allowed on Soroban signature/approval expiration ledgers */
+  maxAuthLedgerHorizon?: number;
+  /** Allow FeeBumpTransaction wrappers (default: true unless explicitly false) */
+  allowFeeBump?: boolean;
+  /** Optional allowlist of FeeBumpTransaction fee-sponsor public keys */
+  allowedFeeBumpSponsors?: string[];
 }
 
 export interface SorobanSubInvocation {
@@ -77,6 +93,9 @@ export interface SorobanSubInvocation {
   functionName?: string;
   argCount?: number;
   credentialsType?: string;
+  approvalAmount?: string;
+  approvalExpirationLedger?: number;
+  signatureExpirationLedger?: number;
 }
 
 export interface SorobanSimulationReport {
@@ -129,7 +148,9 @@ export interface InspectionReport {
   txHash: string;
   isFeeBump: boolean;
   sourceAccount: string;
+  feeBumpSource?: string;
   feeStroops: string;
+  innerFeeStroops?: string;
   timeBounds: {
     minTime: number;
     maxTime: number;

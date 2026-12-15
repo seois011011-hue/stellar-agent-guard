@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fetchAccountReserveSnapshot } from './horizon.js';
+import { verifyStablecoinAsset } from './assets-registry.js';
 import { inspectTransactionXdr } from './inspector.js';
 import { startStdioMcpServer } from './mcp-server.js';
 import { decimalToStroops, stroopsToDecimal } from './reserves.js';
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
         '',
         'Commands:',
         '  inspect <xdr-base64> [--network testnet|mainnet] [--max-xlm 100] [--max-fee 1000000] [--require-memo]',
+        '  verify-asset <code> <issuer> [--network testnet|mainnet]',
         '  simulate <xdr-base64> [--network testnet|mainnet] [--rpc-url https://...] [--max-resource-fee 5000000]',
         '  reserves <G...> [--network testnet|mainnet]',
         '  x402-challenge --dest <G...> --amount <num> --resource </api/...> [--asset native|CODE:ISSUER] [--network testnet|mainnet]',
@@ -116,6 +118,21 @@ async function main(): Promise<void> {
       network: (readFlag(rest, '--network') as NetworkName) ?? 'testnet',
     });
     console.log(JSON.stringify(challenge, null, 2));
+    return;
+  }
+
+  if (cmd === 'verify-asset') {
+    const code = rest[0];
+    const issuer = rest[1];
+    if (!code || !issuer) {
+      throw new Error('verify-asset requires <code> <issuer> arguments');
+    }
+    const network = (readFlag(rest, '--network') as NetworkName) ?? 'testnet';
+    const result = verifyStablecoinAsset(code, issuer, network);
+    console.log(JSON.stringify(result, null, 2));
+    if (result.status !== 'VERIFIED' && result.status !== 'CUSTOM_ASSET') {
+      process.exitCode = 2;
+    }
     return;
   }
 

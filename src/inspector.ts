@@ -4,12 +4,17 @@ import {
   FeeBumpTransaction,
   Networks,
   Operation,
+  StrKey,
   Transaction,
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk';
+import { verifyStablecoinAsset } from './assets-registry.js';
 import { MAX_INT64_STROOPS, decimalToStroops } from './reserves.js';
-import { evaluateSorobanAuthInvocations, extractInvocationsFromAuthEntries } from './soroban-auth.js';
+import {
+  evaluateSorobanAuthInvocations,
+  extractInvocationsFromAuthEntries,
+} from './soroban-auth.js';
 import {
   AccountReserveSnapshot,
   GuardPolicy,
@@ -123,11 +128,36 @@ function addAssetSpend(
   totals.set(assetKey, (totals.get(assetKey) ?? 0n) + amountStroops);
 }
 
+function checkStablecoinIssuerPolicy(
+  asset: Asset,
+  opIndex: number,
+  network: NetworkName,
+  policy: GuardPolicy,
+  violations: PolicyViolation[],
+): void {
+  if (!policy.enforceCanonicalStablecoins || asset.isNative()) return;
+  const check = verifyStablecoinAsset(
+    asset.getCode(),
+    asset.getIssuer(),
+    network,
+    policy.customTrustedIssuers,
+  );
+  if (check.status === 'SPOOFED_ISSUER' || check.status === 'UNREGISTERED_STABLECOIN_CODE') {
+    violations.push({
+      code: 'UNVERIFIED_STABLECOIN_ISSUER',
+      severity: 'HIGH',
+      operationIndex: opIndex,
+      message: check.message,
+    });
+  }
+}
+
 export interface InspectOptions {
   network?: NetworkName;
   accountSnapshot?: AccountReserveSnapshot;
   nowSeconds?: number;
   rollingSpentStroops?: Record<string, bigint>;
+  currentLedger?: number;
 }
 
 /**
@@ -174,12 +204,35 @@ export function inspectTransactionXdr(
   const innerTx: Transaction = isFeeBump
     ? (decoded as FeeBumpTransaction).innerTransaction
     : (decoded as Transaction);
+  const feeBumpSource = isFeeBump ? (decoded as FeeBumpTransaction).feeSource : undefined;
   const effectiveFeeStroops = BigInt(decoded.fee);
+  const innerFeeStroops = isFeeBump ? String(innerTx.fee) : undefined;
   const txHash = decoded.hash().toString('hex');
 
   const violations: PolicyViolation[] = [];
   const totals = new Map<string, bigint>();
   const opSummaries: ParsedOperationSummary[] = [];
+
+  // Rule 13: Fee-Bump Relayer / Sponsor Guard
+  if (isFeeBump) {
+    if (policy.allowFeeBump === false) {
+      violations.push({
+        code: 'FEE_BUMP_NOT_ALLOWED',
+        severity: 'HIGH',
+        message: `FeeBumpTransaction sponsor ${feeBumpSource ?? 'unknown'} blocked by allowFeeBump=false`,
+      });
+    } else if (
+      policy.allowedFeeBumpSponsors &&
+      policy.allowedFeeBumpSponsors.length > 0 &&
+      (!feeBumpSource || !policy.allowedFeeBumpSponsors.includes(feeBumpSource))
+    ) {
+      violations.push({
+        code: 'FEE_BUMP_NOT_ALLOWED',
+        severity: 'HIGH',
+        message: `FeeBumpTransaction sponsor ${feeBumpSource ?? 'unknown'} is not in allowedFeeBumpSponsors`,
+      });
+    }
+  }
 
   // Rule 1: TimeBounds & TTL enforcement
   const requireTimeBounds = policy.requireTimeBounds ?? true;
@@ -265,6 +318,7 @@ export function inspectTransactionXdr(
       summary.amountStroops = amountStroops.toString();
       addAssetSpend(totals, assetKey, amountStroops);
       checkDestinationPolicy(paymentOp.destination, idx, policy, violations);
+      checkStablecoinIssuerPolicy(paymentOp.asset, idx, network, policy, violations);
     } else if (op.type === 'createAccount') {
       const createOp = rawOp as Operation.CreateAccount;
       const amountStroops = decimalToStroops(createOp.startingBalance);
@@ -282,6 +336,8 @@ export function inspectTransactionXdr(
       summary.amountStroops = amountStroops.toString();
       addAssetSpend(totals, assetKey, amountStroops);
       checkDestinationPolicy(pathOp.destination, idx, policy, violations);
+      checkStablecoinIssuerPolicy(pathOp.sendAsset, idx, network, policy, violations);
+      checkStablecoinIssuerPolicy(pathOp.destAsset, idx, network, policy, violations);
     } else if (op.type === 'pathPaymentStrictReceive') {
       const pathOp = rawOp as Operation.PathPaymentStrictReceive;
       const assetKey = formatAssetKey(pathOp.sendAsset);
@@ -291,6 +347,8 @@ export function inspectTransactionXdr(
       summary.amountStroops = amountStroops.toString();
       addAssetSpend(totals, assetKey, amountStroops);
       checkDestinationPolicy(pathOp.destination, idx, policy, violations);
+      checkStablecoinIssuerPolicy(pathOp.sendAsset, idx, network, policy, violations);
+      checkStablecoinIssuerPolicy(pathOp.destAsset, idx, network, policy, violations);
     } else if (op.type === 'accountMerge') {
       const mergeOp = rawOp as Operation.AccountMerge;
       summary.destination = mergeOp.destination;
@@ -330,6 +388,13 @@ export function inspectTransactionXdr(
       summary.amountStroops = trustLimit.toString();
       if ('code' in trustOp.line && 'issuer' in trustOp.line) {
         summary.asset = `${trustOp.line.code}:${trustOp.line.issuer}`;
+        checkStablecoinIssuerPolicy(
+          new Asset(trustOp.line.code, trustOp.line.issuer),
+          idx,
+          network,
+          policy,
+          violations,
+        );
       }
       const maxTrust = policy.maxTrustlineLimitStroops;
       if (
@@ -398,6 +463,36 @@ export function inspectTransactionXdr(
           ...evaluateSorobanAuthInvocations(authInvocations, policy, {
             operationIndex: idx,
             includeRoot: false,
+            currentLedger: options.currentLedger,
+          }),
+        );
+      } else if (functionName === 'approve') {
+        const func = op.func as
+          | {
+              invokeContract?: () => { args: () => xdr.ScVal[] };
+            }
+          | undefined;
+        const args = func?.invokeContract?.()?.args?.() ?? [];
+        const syntheticRoot = extractInvocationsFromAuthEntries([
+          new xdr.SorobanAuthorizationEntry({
+            credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+            rootInvocation: new xdr.SorobanAuthorizedInvocation({
+              function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+                new xdr.InvokeContractArgs({
+                  contractAddress: new Address(contractId ?? StrKey.encodeContract(Buffer.alloc(32))).toScAddress(),
+                  functionName: 'approve',
+                  args,
+                }),
+              ),
+              subInvocations: [],
+            }),
+          }),
+        ]);
+        violations.push(
+          ...evaluateSorobanAuthInvocations(syntheticRoot, policy, {
+            operationIndex: idx,
+            includeRoot: false,
+            currentLedger: options.currentLedger,
           }),
         );
       }
@@ -462,8 +557,10 @@ export function inspectTransactionXdr(
     network,
     txHash,
     isFeeBump,
-    sourceAccount: isFeeBump ? (decoded as FeeBumpTransaction).feeSource : innerTx.source,
+    sourceAccount: isFeeBump ? (feeBumpSource ?? '') : innerTx.source,
+    ...(feeBumpSource ? { feeBumpSource } : {}),
     feeStroops: effectiveFeeStroops.toString(),
+    ...(innerFeeStroops ? { innerFeeStroops } : {}),
     timeBounds,
     memo: memoObj,
     totalsByAsset,

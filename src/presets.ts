@@ -11,7 +11,8 @@ export const DEFAULT_BLOCKED_SOROBAN_FUNCTIONS: readonly string[] = [
 export type PolicyPresetName =
   | 'strict-treasury'
   | 'autonomous-micropay'
-  | 'defi-swap-guard';
+  | 'defi-swap-guard'
+  | 'x402-stablecoin-agent';
 
 /** Curated baseline guard policies for common Stellar & Soroban AI agent roles. */
 export const POLICY_PRESETS: Record<PolicyPresetName, GuardPolicy> = {
@@ -23,6 +24,7 @@ export const POLICY_PRESETS: Record<PolicyPresetName, GuardPolicy> = {
     allowAccountControlOps: false,
     maxTrustlineLimitStroops: decimalToStroops('1000'),
     blockedSorobanFunctions: [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
+    enforceCanonicalStablecoins: true,
     requireMemo: true,
   },
   'autonomous-micropay': {
@@ -44,6 +46,19 @@ export const POLICY_PRESETS: Record<PolicyPresetName, GuardPolicy> = {
     maxTrustlineLimitStroops: decimalToStroops('10000'),
     blockedSorobanFunctions: [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
     requireMemo: false,
+  },
+  'x402-stablecoin-agent': {
+    maxFeeStroops: 300_000n,
+    maxTtlSeconds: 120,
+    requireTimeBounds: true,
+    maxPerTxStroops: decimalToStroops('50'),
+    allowAccountControlOps: false,
+    blockedSorobanFunctions: [...DEFAULT_BLOCKED_SOROBAN_FUNCTIONS],
+    enforceCanonicalStablecoins: true,
+    maxSorobanApprovalStroops: decimalToStroops('50'),
+    allowFeeBump: true,
+    requireMemo: true,
+    requiredMemoPrefix: 'x402:',
   },
 };
 

@@ -112,7 +112,7 @@
     <header>
       <div>
         <h1>Stellar Agent Guard</h1>
-        <div class="sub">Pre-sign 10-rule Stellar &amp; Soroban XDR guardrail inspector, nested auth/RPC firewall, and x402 USDC verifier</div>
+        <div class="sub">Pre-sign 13-rule Stellar &amp; Soroban XDR guardrail inspector, canonical stablecoin registry, SEP-41/FeeBump firewall, and x402 verifier</div>
       </div>
       <div>
         <a href="https://github.com/seois011011-hue/stellar-agent-guard" target="_blank" rel="noopener">GitHub Repo</a>
@@ -124,11 +124,14 @@
         <h2>1. Transaction XDR &amp; Security Policy</h2>
         <div class="presets">
           <button type="button" data-preset="safe-usdc">Safe x402 USDC</button>
+          <button type="button" data-preset="spoofed-usdc">Spoofed USDC Issuer</button>
           <button type="button" data-preset="account-merge">AccountMerge Drain</button>
           <button type="button" data-preset="set-options">SetOptions Takeover</button>
           <button type="button" data-preset="unbounded-fee">No TimeBounds + High Fee</button>
           <button type="button" data-preset="soroban-upgrade">Soroban upgrade()</button>
           <button type="button" data-preset="soroban-trojan-auth">Trojan Nested Soroban Auth</button>
+          <button type="button" data-preset="soroban-unbounded-approve">Unbounded Soroban approve()</button>
+          <button type="button" data-preset="feebump-untrusted-sponsor">Untrusted FeeBump Sponsor</button>
           <button type="button" data-preset="reserve-breach">Reserve Breach</button>
         </div>
         <div id="presetLabel" class="sub" style="margin-bottom: 8px;"></div>
@@ -141,9 +144,10 @@
             <label for="policyPreset">Policy Role Preset</label>
             <select id="policyPreset">
               <option value="custom" selected>Custom Policy</option>
-              <option value="strict-treasury">strict-treasury (25 cap, memo)</option>
+              <option value="strict-treasury">strict-treasury (25 cap, canonical stablecoins)</option>
               <option value="autonomous-micropay">autonomous-micropay (5 cap, x402:)</option>
               <option value="defi-swap-guard">defi-swap-guard (100 cap, 90s TTL)</option>
+              <option value="x402-stablecoin-agent">x402-stablecoin-agent (50 cap, FeeBump + SEP-41 guard)</option>
             </select>
           </div>
           <div>
@@ -174,10 +178,12 @@
         <div class="checks">
           <label><input id="requireMemo" type="checkbox" checked /> Require Memo</label>
           <label><input id="allowControl" type="checkbox" /> Allow Account Control Ops</label>
+          <label><input id="enforceStablecoins" type="checkbox" checked /> Enforce Canonical Stablecoins</label>
+          <label><input id="allowFeeBump" type="checkbox" /> Allow FeeBump Sponsor</label>
         </div>
 
         <div class="actions">
-          <button id="inspectBtn" class="primary" type="button">Run 10-Rule Guardrail Inspection</button>
+          <button id="inspectBtn" class="primary" type="button">Run 13-Rule Guardrail Inspection</button>
           <button id="copyMemoBtn" type="button">Copy Markdown Audit Memo</button>
           <span id="copyStatus" class="sub"></span>
         </div>
@@ -223,6 +229,8 @@
     const blockedFns = document.getElementById('blockedFns');
     const requireMemo = document.getElementById('requireMemo');
     const allowControl = document.getElementById('allowControl');
+    const enforceStablecoins = document.getElementById('enforceStablecoins');
+    const allowFeeBumpEl = document.getElementById('allowFeeBump');
     const presetLabel = document.getElementById('presetLabel');
     const verdictBadge = document.getElementById('verdictBadge');
     const metaLine = document.getElementById('metaLine');
@@ -249,6 +257,8 @@
       if (p.maxFeeStroops !== undefined) maxFee.value = String(p.maxFeeStroops);
       requireMemo.checked = Boolean(p.requireMemo);
       allowControl.checked = Boolean(p.allowAccountControlOps);
+      enforceStablecoins.checked = p.enforceCanonicalStablecoins !== undefined ? Boolean(p.enforceCanonicalStablecoins) : true;
+      allowFeeBumpEl.checked = p.allowFeeBump !== undefined ? Boolean(p.allowFeeBump) : false;
       blockedFns.value = (p.blockedSorobanFunctions || []).join(', ');
       runInspect();
     }
@@ -272,6 +282,8 @@
           maxFeeStroops: maxFee.value,
           requireMemo: requireMemo.checked,
           allowAccountControlOps: allowControl.checked,
+          enforceCanonicalStablecoins: enforceStablecoins.checked,
+          allowFeeBump: allowFeeBumpEl.checked,
           blockedSorobanFunctions: parseList(blockedFns.value),
           agentXlmBalance: agentBalance.value,
         });
@@ -281,7 +293,7 @@
         metaLine.textContent = `TxHash: ${report.txHash ? report.txHash.slice(0, 16) + '...' : 'n/a'} | Fee: ${report.feeStroops} stroops | Ops: ${report.operations.length}`;
 
         if (report.violations.length === 0) {
-          violationsBox.innerHTML = '<div class="ok-box">All 10 deterministic guardrails passed. Safe for agent co-signature.</div>';
+          violationsBox.innerHTML = '<div class="ok-box">All 13 deterministic guardrails passed. Safe for agent co-signature.</div>';
         } else {
           violationsBox.innerHTML = report.violations
             .map((v) => `<div class="violation ${escapeHtml(v.severity)}"><strong>[${escapeHtml(v.code)}]</strong> (${escapeHtml(v.severity)}) — ${escapeHtml(v.message)}</div>`)
@@ -407,6 +419,10 @@
       btn.addEventListener('click', () => loadPreset(btn.getAttribute('data-preset')));
     });
     policyPreset.addEventListener('change', applyPolicyPreset);
+    requireMemo.addEventListener('change', runInspect);
+    allowControl.addEventListener('change', runInspect);
+    enforceStablecoins.addEventListener('change', runInspect);
+    allowFeeBumpEl.addEventListener('change', runInspect);
     document.getElementById('inspectBtn').addEventListener('click', runInspect);
     document.getElementById('x402Btn').addEventListener('click', genX402);
     document.getElementById('horizonCheckBtn').addEventListener('click', checkHorizon);

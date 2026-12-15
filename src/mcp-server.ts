@@ -2,6 +2,7 @@
 import * as readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { FetchLike, buildSafePaymentXdr, fetchAccountReserveSnapshot } from './horizon.js';
+import { verifyStablecoinAsset } from './assets-registry.js';
 import { inspectTransactionXdr } from './inspector.js';
 import { decimalToStroops, stroopsToDecimal } from './reserves.js';
 import { simulateAndInspectSorobanXdr } from './soroban-rpc.js';
@@ -37,6 +38,10 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         blockedSorobanFunctions: { type: 'array', items: { type: 'string' } },
         allowAccountControlOps: { type: 'boolean' },
         allowContractCreation: { type: 'boolean' },
+        enforceCanonicalStablecoins: { type: 'boolean' },
+        maxSorobanApprovalStroops: { type: 'string' },
+        allowFeeBump: { type: 'boolean' },
+        allowedFeeBumpSponsors: { type: 'array', items: { type: 'string' } },
       },
     },
   },
@@ -123,7 +128,29 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         blockedContracts: { type: 'array', items: { type: 'string' } },
         blockedSorobanFunctions: { type: 'array', items: { type: 'string' } },
         allowContractCreation: { type: 'boolean' },
+        enforceCanonicalStablecoins: { type: 'boolean' },
+        maxSorobanApprovalStroops: { type: 'string' },
+        maxAuthLedgerHorizon: { type: 'number' },
       },
+    },
+  },
+  {
+    name: 'verify_stablecoin_asset',
+    description:
+      'Verify whether a Stellar asset code and issuer belong to canonical 2026 Stellar stablecoin issuers (USDC, EURC, PYUSD, USDT0, USDE, MGUSD, YLDS) or caller-supplied customTrustedIssuers.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        code: { type: 'string', description: 'Asset code (e.g. USDC, EURC, PYUSD)' },
+        issuer: { type: 'string', description: '56-char Stellar G... issuer address' },
+        network: { type: 'string', enum: ['testnet', 'mainnet'], default: 'testnet' },
+        customTrustedIssuers: {
+          type: 'object',
+          additionalProperties: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      required: ['code', 'issuer'],
     },
   },
 ];
@@ -175,7 +202,7 @@ export async function handleMcpRequest(
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'stellar-agent-guard', version: '0.2.0' },
+        serverInfo: { name: 'stellar-agent-guard', version: '0.4.0' },
       },
     };
   }
@@ -227,6 +254,18 @@ export async function handleMcpRequest(
             typeof args.allowContractCreation === 'boolean'
               ? args.allowContractCreation
               : undefined,
+          enforceCanonicalStablecoins:
+            typeof args.enforceCanonicalStablecoins === 'boolean'
+              ? args.enforceCanonicalStablecoins
+              : undefined,
+          maxSorobanApprovalStroops: args.maxSorobanApprovalStroops
+            ? BigInt(String(args.maxSorobanApprovalStroops))
+            : undefined,
+          allowFeeBump:
+            typeof args.allowFeeBump === 'boolean' ? args.allowFeeBump : undefined,
+          allowedFeeBumpSponsors: Array.isArray(args.allowedFeeBumpSponsors)
+            ? args.allowedFeeBumpSponsors.map(String)
+            : undefined,
         };
         const accountSnapshot = args.accountId
           ? await fetchReserve(String(args.accountId), network)
@@ -334,6 +373,17 @@ export async function handleMcpRequest(
             typeof args.allowContractCreation === 'boolean'
               ? args.allowContractCreation
               : undefined,
+          enforceCanonicalStablecoins:
+            typeof args.enforceCanonicalStablecoins === 'boolean'
+              ? args.enforceCanonicalStablecoins
+              : undefined,
+          maxSorobanApprovalStroops: args.maxSorobanApprovalStroops
+            ? BigInt(String(args.maxSorobanApprovalStroops))
+            : undefined,
+          maxAuthLedgerHorizon:
+            typeof args.maxAuthLedgerHorizon === 'number'
+              ? args.maxAuthLedgerHorizon
+              : undefined,
         };
         const report = await simulateAndInspectSorobanXdr(String(args.xdr ?? ''), policy, {
           network,
@@ -344,6 +394,30 @@ export async function handleMcpRequest(
           jsonrpc: '2.0',
           id,
           result: { content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] },
+        };
+      }
+
+      if (toolName === 'verify_stablecoin_asset') {
+        const network = args.network === 'mainnet' ? 'mainnet' : 'testnet';
+        const customRaw =
+          args.customTrustedIssuers && typeof args.customTrustedIssuers === 'object'
+            ? (args.customTrustedIssuers as Record<string, unknown>)
+            : undefined;
+        const customTrustedIssuers = customRaw
+          ? Object.fromEntries(
+              Object.entries(customRaw).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : []]),
+            )
+          : undefined;
+        const verification = verifyStablecoinAsset(
+          String(args.code ?? ''),
+          String(args.issuer ?? ''),
+          network,
+          customTrustedIssuers,
+        );
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: JSON.stringify(verification, null, 2) }] },
         };
       }
 

@@ -7,6 +7,7 @@ import {
   Operation,
   StrKey,
   TransactionBuilder,
+  nativeToScVal,
   xdr,
 } from '@stellar/stellar-sdk';
 import { fetchAccountReserveSnapshot, HORIZON_URLS } from './horizon.js';
@@ -199,6 +200,81 @@ async function main(): Promise<void> {
   }
   console.log(
     `[Security Gates] AccountMerge=${drainReport.verdict} (${drainReport.violations.map((v) => v.code).join(',')}) | TrojanSubinvocation=${trojanReport.verdict} (${trojanReport.violations.map((v) => v.code).join(',')})`,
+  );
+
+  // 7. v0.4.0 Rules 11-13 security gates: spoofed USDC issuer, unbounded approve(), untrusted FeeBump sponsor
+  const attacker = Keypair.random();
+  const spoofUsdcTx = new TransactionBuilder(new Account(agent.publicKey(), '1001'), {
+    fee: '100000',
+    networkPassphrase: getNetworkPassphrase('testnet'),
+  })
+    .addOperation(
+      Operation.payment({
+        destination: merchant.publicKey(),
+        asset: new Asset('USDC', attacker.publicKey()),
+        amount: '5.0000000',
+      }),
+    )
+    .addMemo(Memo.text('x402:spoof'))
+    .setTimeout(120)
+    .build();
+  const spoofReport = inspectTransactionXdr(
+    spoofUsdcTx.toEnvelope().toXDR('base64'),
+    { ...policy, enforceCanonicalStablecoins: true },
+    { network: 'testnet' },
+  );
+
+  const unboundedApproveTx = new TransactionBuilder(new Account(agent.publicKey(), '1002'), {
+    fee: '100000',
+    networkPassphrase: getNetworkPassphrase('testnet'),
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(routerContract).toScAddress(),
+            functionName: 'approve',
+            args: [
+              new Address(agent.publicKey()).toScVal(),
+              new Address(attacker.publicKey()).toScVal(),
+              nativeToScVal(10_000_000_000_000_000n, { type: 'i128' }),
+              nativeToScVal(99_999_999, { type: 'u32' }),
+            ],
+          }),
+        ),
+        auth: [],
+      }),
+    )
+    .addMemo(Memo.text('soroban:approve'))
+    .setTimeout(120)
+    .build();
+  const approveReport = inspectTransactionXdr(
+    unboundedApproveTx.toEnvelope().toXDR('base64'),
+    { ...policy, maxSorobanApprovalStroops: decimalToStroops('50') },
+    { network: 'testnet' },
+  );
+
+  const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+    attacker.publicKey(),
+    '200000',
+    spoofUsdcTx,
+    getNetworkPassphrase('testnet'),
+  );
+  const feeBumpReport = inspectTransactionXdr(
+    feeBumpTx.toEnvelope().toXDR('base64'),
+    { ...policy, allowedFeeBumpSponsors: [merchant.publicKey()] },
+    { network: 'testnet' },
+  );
+
+  if (
+    spoofReport.verdict !== 'DENY' ||
+    approveReport.verdict !== 'DENY' ||
+    feeBumpReport.verdict !== 'DENY'
+  ) {
+    throw new Error('Expected v0.4.0 SpoofedUSDC / UnboundedApprove / UntrustedFeeBump XDRs to DENY');
+  }
+  console.log(
+    `[v0.4.0 Gates] SpoofedUSDC=${spoofReport.verdict} (${spoofReport.violations.map((v) => v.code).join(',')}) | UnboundedApprove=${approveReport.verdict} (${approveReport.violations.map((v) => v.code).join(',')}) | UntrustedFeeBump=${feeBumpReport.verdict} (${feeBumpReport.violations.map((v) => v.code).join(',')})`,
   );
 }
 

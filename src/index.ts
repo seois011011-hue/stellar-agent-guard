@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './assets-registry.js';
 export * from './reserves.js';
 export * from './soroban-auth.js';
 export * from './inspector.js';

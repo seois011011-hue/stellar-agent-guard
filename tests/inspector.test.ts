@@ -7,9 +7,11 @@ import {
   Operation,
   StrKey,
   TransactionBuilder,
+  nativeToScVal,
   xdr,
 } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
+import { CANONICAL_STELLAR_ASSETS, verifyStablecoinAsset } from '../src/assets-registry.js';
 import { getNetworkPassphrase, inspectTransactionXdr } from '../src/inspector.js';
 import { buildAccountReserveSnapshot, decimalToStroops } from '../src/reserves.js';
 
@@ -441,5 +443,206 @@ describe('inspectTransactionXdr 8-rule guardrails', () => {
 
     expect(report.verdict).toBe('ALLOW');
     expect(report.violations).toEqual([]);
+  });
+
+  it('denies spoofed USDC issuer when enforceCanonicalStablecoins is true, while allowing canonical Circle issuer', () => {
+    const spoofedUsdc = new Asset('USDC', ISSUER.publicKey());
+    const spoofTx = new TransactionBuilder(makeAccount(), {
+      fee: '100000',
+      networkPassphrase: PASS,
+      timebounds: { minTime: 0, maxTime: NOW + 60 },
+    })
+      .addOperation(
+        Operation.payment({
+          destination: RECIPIENT.publicKey(),
+          asset: spoofedUsdc,
+          amount: '5.0000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:test'))
+      .build();
+
+    const denyReport = inspectTransactionXdr(
+      spoofTx.toEnvelope().toXDR('base64'),
+      { enforceCanonicalStablecoins: true },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(denyReport.verdict).toBe('DENY');
+    expect(denyReport.violations.map((v) => v.code)).toContain('UNVERIFIED_STABLECOIN_ISSUER');
+
+    const circleTestnetIssuer = CANONICAL_STELLAR_ASSETS.USDC.issuers.testnet[0]!;
+    const canonicalUsdc = new Asset('USDC', circleTestnetIssuer);
+    const canonTx = new TransactionBuilder(makeAccount(), {
+      fee: '100000',
+      networkPassphrase: PASS,
+      timebounds: { minTime: 0, maxTime: NOW + 60 },
+    })
+      .addOperation(
+        Operation.payment({
+          destination: RECIPIENT.publicKey(),
+          asset: canonicalUsdc,
+          amount: '5.0000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:test'))
+      .build();
+
+    const okReport = inspectTransactionXdr(
+      canonTx.toEnvelope().toXDR('base64'),
+      { enforceCanonicalStablecoins: true },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(okReport.verdict).toBe('ALLOW');
+
+    const verified = verifyStablecoinAsset('USDC', ISSUER.publicKey(), 'testnet', {
+      USDC: [ISSUER.publicKey()],
+    });
+    expect(verified.status).toBe('VERIFIED');
+    expect(verified.canonicalIssuers).toContain(ISSUER.publicKey());
+  });
+
+  it('denies unbounded SEP-41 approve() allowances and excessive delegated auth expiration ledgers', () => {
+    const approveFn = xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(CONTRACT_ALLOWED).toScAddress(),
+        functionName: 'approve',
+        args: [
+          new Address(AGENT.publicKey()).toScVal(),
+          new Address(ATTACKER.publicKey()).toScVal(),
+          nativeToScVal(10_000_000_000_000_000n, { type: 'i128' }),
+          nativeToScVal(500_000, { type: 'u32' }),
+        ],
+      }),
+    );
+
+    const unboundedTx = new TransactionBuilder(makeAccount(), {
+      fee: '100000',
+      networkPassphrase: PASS,
+      timebounds: { minTime: 0, maxTime: NOW + 60 },
+    })
+      .addOperation(Operation.invokeHostFunction({ func: approveFn, auth: [] }))
+      .build();
+
+    const denyApprove = inspectTransactionXdr(
+      unboundedTx.toEnvelope().toXDR('base64'),
+      { maxSorobanApprovalStroops: decimalToStroops('50') },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(denyApprove.verdict).toBe('DENY');
+    expect(denyApprove.violations.map((v) => v.code)).toContain('SOROBAN_UNBOUNDED_APPROVAL');
+
+    // Bounded approve() with excessive signatureExpirationLedger on delegated auth entry
+    const boundedApprove = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(AGENT.publicKey()).toScAddress(),
+          nonce: xdr.Int64.fromString('1'),
+          signatureExpirationLedger: 200_000,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(CONTRACT_ALLOWED).toScAddress(),
+            functionName: 'approve',
+            args: [
+              new Address(AGENT.publicKey()).toScVal(),
+              new Address(RECIPIENT.publicKey()).toScVal(),
+              nativeToScVal(250_000_000n, { type: 'i128' }),
+              nativeToScVal(200_000, { type: 'u32' }),
+            ],
+          }),
+        ),
+        subInvocations: [],
+      }),
+    });
+
+    const boundedFn = xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(CONTRACT_ALLOWED).toScAddress(),
+        functionName: 'approve',
+        args: [
+          new Address(AGENT.publicKey()).toScVal(),
+          new Address(RECIPIENT.publicKey()).toScVal(),
+          nativeToScVal(250_000_000n, { type: 'i128' }),
+          nativeToScVal(200_000, { type: 'u32' }),
+        ],
+      }),
+    );
+
+    const horizonTx = new TransactionBuilder(makeAccount(), {
+      fee: '100000',
+      networkPassphrase: PASS,
+      timebounds: { minTime: 0, maxTime: NOW + 60 },
+    })
+      .addOperation(Operation.invokeHostFunction({ func: boundedFn, auth: [boundedApprove] }))
+      .build();
+
+    const okBounded = inspectTransactionXdr(
+      horizonTx.toEnvelope().toXDR('base64'),
+      { maxSorobanApprovalStroops: decimalToStroops('50') },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(okBounded.verdict).toBe('ALLOW');
+
+    const horizonWarn = inspectTransactionXdr(
+      horizonTx.toEnvelope().toXDR('base64'),
+      { maxSorobanApprovalStroops: decimalToStroops('50'), maxAuthLedgerHorizon: 10_000 },
+      { network: 'testnet', nowSeconds: NOW, currentLedger: 100_000 },
+    );
+    expect(horizonWarn.verdict).toBe('WARN');
+    expect(horizonWarn.violations.map((v) => v.code)).toContain('SOROBAN_AUTH_EXPIRATION_EXCESSIVE');
+  });
+
+  it('enforces FeeBumpTransaction allowFeeBump and allowedFeeBumpSponsors policies while inspecting inner operations', () => {
+    const innerTx = new TransactionBuilder(makeAccount(), {
+      fee: '100000',
+      networkPassphrase: PASS,
+      timebounds: { minTime: 0, maxTime: NOW + 60 },
+    })
+      .addOperation(
+        Operation.payment({
+          destination: RECIPIENT.publicKey(),
+          asset: Asset.native(),
+          amount: '1.0000000',
+        }),
+      )
+      .addMemo(Memo.text('x402:feebump'))
+      .build();
+
+    const sponsor = Keypair.random();
+    const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+      sponsor.publicKey(),
+      '200000',
+      innerTx,
+      PASS,
+    );
+    const feeBumpXdr = feeBumpTx.toEnvelope().toXDR('base64');
+
+    const denyNoFeeBump = inspectTransactionXdr(
+      feeBumpXdr,
+      { allowFeeBump: false },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(denyNoFeeBump.verdict).toBe('DENY');
+    expect(denyNoFeeBump.feeBumpSource).toBe(sponsor.publicKey());
+    expect(denyNoFeeBump.innerFeeStroops).toBe('100000');
+    expect(denyNoFeeBump.violations.map((v) => v.code)).toContain('FEE_BUMP_NOT_ALLOWED');
+
+    const denyUntrustedSponsor = inspectTransactionXdr(
+      feeBumpXdr,
+      { allowFeeBump: true, allowedFeeBumpSponsors: [RECIPIENT.publicKey()] },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(denyUntrustedSponsor.verdict).toBe('DENY');
+    expect(denyUntrustedSponsor.violations.map((v) => v.code)).toContain('FEE_BUMP_NOT_ALLOWED');
+
+    const allowTrustedSponsor = inspectTransactionXdr(
+      feeBumpXdr,
+      { allowFeeBump: true, allowedFeeBumpSponsors: [sponsor.publicKey()] },
+      { network: 'testnet', nowSeconds: NOW },
+    );
+    expect(allowTrustedSponsor.verdict).toBe('ALLOW');
   });
 });

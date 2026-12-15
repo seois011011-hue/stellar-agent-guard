@@ -91,7 +91,10 @@ export function analyzeSimulationResponse(
   );
   const invocations = extractInvocationsFromAuthEntries(rawAuthEntries);
   violations.push(
-    ...evaluateSorobanAuthInvocations(invocations, policy, { includeRoot: true }),
+    ...evaluateSorobanAuthInvocations(invocations, policy, {
+      includeRoot: true,
+      currentLedger: simResult.latestLedger,
+    }),
   );
 
   const { verdict, riskScore } = computeVerdict(violations);

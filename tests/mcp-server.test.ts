@@ -8,20 +8,20 @@ const AGENT = Keypair.random().publicKey();
 const DEST = Keypair.random().publicKey();
 
 describe('MCP JSON-RPC server', () => {
-  it('handles initialize and lists all 6 tools', async () => {
+  it('handles initialize and lists all 7 tools', async () => {
     const init = (await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' })) as Record<
       string,
       any
     >;
     expect(init.result.serverInfo.name).toBe('stellar-agent-guard');
-    expect(init.result.serverInfo.version).toBe('0.2.0');
+    expect(init.result.serverInfo.version).toBe('0.4.0');
 
     const listed = (await handleMcpRequest({
       jsonrpc: '2.0',
       id: 2,
       method: 'tools/list',
     })) as Record<string, any>;
-    expect(listed.result.tools).toHaveLength(6);
+    expect(listed.result.tools).toHaveLength(7);
     expect(MCP_TOOLS.map((t) => t.name)).toEqual([
       'inspect_stellar_xdr',
       'check_account_reserves',
@@ -29,6 +29,7 @@ describe('MCP JSON-RPC server', () => {
       'create_x402_challenge',
       'verify_x402_payment',
       'simulate_soroban_xdr',
+      'verify_stablecoin_asset',
     ]);
   });
 
@@ -260,5 +261,63 @@ describe('MCP JSON-RPC server', () => {
     expect(
       parsed.violations.some((v: { code: string }) => v.code === 'SOROBAN_SUBINVOCATION_BLOCKED'),
     ).toBe(true);
+  });
+
+  it('verifies canonical and spoofed stablecoin issuers via verify_stablecoin_asset and playground v0.4.0 presets', async () => {
+    const canonResp = (await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'verify_stablecoin_asset',
+        arguments: {
+          code: 'USDC',
+          issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+          network: 'testnet',
+        },
+      },
+    })) as Record<string, any>;
+    expect(JSON.parse(canonResp.result.content[0].text).status).toBe('VERIFIED');
+
+    const spoofScenario = buildPresetScenario('spoofed-usdc');
+    const spoofReport = inspectFromPlayground({
+      xdr: spoofScenario.xdr,
+      network: 'testnet',
+      enforceCanonicalStablecoins: true,
+      allowFeeBump: false,
+    });
+    expect(spoofReport.verdict).toBe('DENY');
+    expect(spoofReport.violations.map((v) => v.code)).toContain('UNVERIFIED_STABLECOIN_ISSUER');
+
+    const approveScenario = buildPresetScenario('soroban-unbounded-approve');
+    const approveReport = inspectFromPlayground({
+      xdr: approveScenario.xdr,
+      network: 'testnet',
+      enforceCanonicalStablecoins: true,
+      allowFeeBump: false,
+    });
+    expect(approveReport.verdict).toBe('DENY');
+    expect(approveReport.violations.map((v) => v.code)).toContain('SOROBAN_UNBOUNDED_APPROVAL');
+
+    const feeBumpScenario = buildPresetScenario('feebump-untrusted-sponsor');
+    const feeBumpReport = inspectFromPlayground({
+      xdr: feeBumpScenario.xdr,
+      network: 'testnet',
+      enforceCanonicalStablecoins: true,
+      allowFeeBump: false,
+    });
+    expect(feeBumpReport.verdict).toBe('DENY');
+    expect(feeBumpReport.violations.map((v) => v.code)).toContain('FEE_BUMP_NOT_ALLOWED');
+
+    const safeScenario = buildPresetScenario('safe-usdc');
+    const safeReport = inspectFromPlayground({
+      xdr: safeScenario.xdr,
+      network: 'testnet',
+      requireMemo: true,
+      enforceCanonicalStablecoins: true,
+      allowFeeBump: false,
+    });
+    expect(safeReport.verdict).toBe('ALLOW');
+    expect(safeReport.violations).toEqual([]);
   });
 });
